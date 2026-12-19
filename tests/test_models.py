@@ -697,6 +697,7 @@ def test_cli_run_and_status_use_resolved_models_without_rebuilding_registry(
         "ai_router.models",
         "ai_router.model_ids",
         "ai_router.adapters.antigravity",
+        "ai_router.planner",
         "ai_router.cli",
     ],
 )

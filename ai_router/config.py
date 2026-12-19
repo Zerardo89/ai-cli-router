@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ai_router.adapters.base import ALLOWED_EFFORTS
 from ai_router.process import DEFAULT_TIMEOUT_SECONDS
 
 
@@ -113,6 +114,17 @@ class ModelsConfig:
 
 
 @dataclass(frozen=True)
+class PlanningConfig:
+    """Impostazioni per i comandi di pianificazione (`brief` e `plan`)."""
+
+    clis: tuple[str, ...] = ("antigravity", "claude-code", "codex")
+    brief_effort: str = "medium"
+    plan_effort: str = "high"
+    max_questions: int = 5
+    timeout_seconds: int = 900
+
+
+@dataclass(frozen=True)
 class AppConfig:
     """Configurazione completa di ai-router."""
 
@@ -121,6 +133,7 @@ class AppConfig:
     routing: RoutingConfig
     clis: dict[str, CliConfig]
     models: ModelsConfig = field(default_factory=ModelsConfig)
+    planning: PlanningConfig = field(default_factory=PlanningConfig)
 
 
 def get_user_config_path() -> Path:
@@ -398,6 +411,43 @@ def _parse_app_config(raw_data: Mapping[str, Any]) -> AppConfig:
         ),
     )
 
+    planning_raw = _expect_table(raw_data, "planning")
+    planning_defaults = PlanningConfig()
+    planning_clis = _expect_str_tuple(planning_raw, "clis", planning_defaults.clis)
+    if any(not item.strip() for item in planning_clis):
+        raise ConfigError("Il campo 'planning.clis' non può contenere nomi CLI vuoti.")
+    brief_effort = _expect_str(planning_raw, "brief_effort", planning_defaults.brief_effort)
+    if brief_effort not in ALLOWED_EFFORTS:
+        allowed_txt = ", ".join(ALLOWED_EFFORTS)
+        raise ConfigError(
+            f"Il campo 'planning.brief_effort' non è valido ('{brief_effort}'). "
+            f"Valori ammessi: {allowed_txt}."
+        )
+    plan_effort = _expect_str(planning_raw, "plan_effort", planning_defaults.plan_effort)
+    if plan_effort not in ALLOWED_EFFORTS:
+        allowed_txt = ", ".join(ALLOWED_EFFORTS)
+        raise ConfigError(
+            f"Il campo 'planning.plan_effort' non è valido ('{plan_effort}'). "
+            f"Valori ammessi: {allowed_txt}."
+        )
+    max_questions = _expect_int(planning_raw, "max_questions", planning_defaults.max_questions)
+    if not 1 <= max_questions <= 10:
+        raise ConfigError("Il campo 'planning.max_questions' deve essere compreso tra 1 e 10.")
+    planning_timeout = _expect_int(
+        planning_raw,
+        "timeout_seconds",
+        planning_defaults.timeout_seconds,
+    )
+    if planning_timeout <= 0:
+        raise ConfigError("Il campo 'planning.timeout_seconds' deve essere > 0.")
+    planning = PlanningConfig(
+        clis=planning_clis,
+        brief_effort=brief_effort,
+        plan_effort=plan_effort,
+        max_questions=max_questions,
+        timeout_seconds=planning_timeout,
+    )
+
     clis: dict[str, CliConfig] = {}
     clis_table = _expect_table(raw_data, "clis")
     for cli_id, section in clis_table.items():
@@ -405,7 +455,7 @@ def _parse_app_config(raw_data: Mapping[str, Any]) -> AppConfig:
             raise ConfigError(f"La sezione [clis.{cli_id}] deve essere una tabella TOML.")
         clis[cli_id] = _parse_cli_section(cli_id, section)
 
-    reserved_sections = {"general", "classifier", "routing", "clis", "models"}
+    reserved_sections = {"general", "classifier", "routing", "clis", "models", "planning"}
     for key, value in raw_data.items():
         if key in reserved_sections or key in clis:
             continue
@@ -421,6 +471,7 @@ def _parse_app_config(raw_data: Mapping[str, Any]) -> AppConfig:
         routing=routing,
         clis=clis,
         models=models,
+        planning=planning,
     )
 
 

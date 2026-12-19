@@ -1,4 +1,4 @@
-# AI CLI Router 0.3
+# AI CLI Router 0.4
 
 Strumento da riga di comando (Python 3.11+, sola libreria standard) che classifica ogni richiesta e sceglie **quale CLI AI usare, quale modello e quale livello di effort**, avviando il comando in streaming con aggiornamento automatico dei modelli, fallback sicuro e registro JSONL delle decisioni.
 
@@ -51,6 +51,41 @@ ai-router run "Spiega il modulo process.py" --rules
 - Su Windows l'avvio risolve l'eseguibile con `shutil.which`, usa `CREATE_NO_WINDOW` con pipe e termina l'intero albero (`taskkill /PID <pid> /T /F`) su timeout (uscita `124`) o Ctrl+C (uscita `130`).
 - In `run`, il fallback alla CLI successiva avviene solo quando è sicuro (processo non avviato, richiesta in sola lettura fallita, o errore di scrittura corrispondente a modello non disponibile / autenticazione / quota); mai dopo timeout o Ctrl+C.
 
+### Analisi dell'idea e pianificazione (`brief` e `plan`)
+
+I comandi `brief` e `plan` eseguono sempre un modello di fascia `capable` in **sola lettura** (`read_only=True`), senza scrivere codice né modificare file, usando l'ordine e le impostazioni di `[planning]`.
+
+```powershell
+# 1. Analizza un'idea grezza e prepara domande mirate in JSON
+ai-router brief "Voglio un'app che verifichi quanti passi faccio al giorno" --json
+
+# 2. Passa un testo lungo da stdin con '-' e un file di risposte per un secondo giro
+Get-Content idea.txt -Raw | ai-router brief - --answers risposte.json --json
+
+# 3. Genera specifica e piano a passi salvandolo in Markdown (relativo a --cwd)
+ai-router plan "Voglio un'app che verifichi quanti passi faccio al giorno" `
+  --answers risposte.json --size media --out docs/piani/contapassi.md
+
+# Sovrascrive un piano esistente
+ai-router plan "Voglio un'app che verifichi quanti passi faccio al giorno" `
+  --answers risposte.json --out docs/piani/contapassi.md --force
+```
+
+Formato del file `--answers` (JSON UTF-8, accetta anche BOM):
+
+```json
+[
+  {
+    "domanda": "Su quale dispositivo vuoi usare l'app?",
+    "risposta": "Solo su smartphone Android"
+  }
+]
+```
+
+- Con `--size piccola`, `plan` riduce l'effort a `medium`; altrimenti usa `planning.plan_effort`.
+- `--out` salva in UTF-8 (LF) in modo atomico creando le cartelle mancanti; se il file esiste senza `--force`, il comando termina con errore prima di interrogare qualsiasi modello.
+- `stdout` contiene solo il risultato (JSON, testo leggibile o Markdown); tentativi e passaggi di fallback sono annunciati su `stderr`.
+
 ### Gestione e aggiornamento automatico dei modelli
 
 ```powershell
@@ -95,11 +130,12 @@ La directory corrente non viene cercata per evitare configurazioni locali non at
 - `[classifier]`: `mode` (`"auto"` o `"rules"`), `provider_timeout_seconds` (`45`), `providers`, soglie e `[classifier.rules]`.
 - `[routing]`: priorità CLI per categoria, `review_mode`, `safe_write_fallback_patterns`.
 - `[models]`: `auto_update` (predefinito `true`), `refresh_hours` (`12`, `> 0`), `known_families`.
+- `[planning]`: `clis` (ordine di preferenza, predefinito `["antigravity", "claude-code", "codex"]`), `brief_effort` (`"medium"`), `plan_effort` (`"high"`), `max_questions` (`5`, `1..10`), `timeout_seconds` (`900`, `> 0`).
 - `[clis.<nome>]`: `enabled`, `executable`, modelli per fascia, `effort_supported`, `timeout_seconds` (predefinito `3600`, `0` = nessun limite) e `min_quota_fraction` (`0.02` per `agy`).
 
 ## Registro decisioni
 
-Ogni decisione (`route` e `run`, salvo `--no-log`) viene salvata in JSONL in `~/.ai-router/logs/decisions.jsonl`. Con `log_prompt = false` registra solo `prompt_length`; con `log_prompt = true` salva anche `prompt_preview` troncato e oscurato per token, JWT, chiavi, URL con password e blocchi `PRIVATE KEY`. Un errore di scrittura produce un avviso su `stderr` senza bloccare il comando.
+Ogni decisione (`route`, `run`, `brief` e `plan`, salvo `--no-log`) viene salvata in JSONL in `~/.ai-router/logs/decisions.jsonl`. Con `log_prompt = false` registra solo `prompt_length`; con `log_prompt = true` salva anche `prompt_preview` troncato e oscurato per token, JWT, chiavi, URL con password e blocchi `PRIVATE KEY`. Un errore di scrittura produce un avviso su `stderr` senza bloccare il comando.
 
 ## Come aggiungere una nuova CLI
 

@@ -355,6 +355,13 @@ known_families = [
   "claude-sonnet",
 ]
 
+[planning]
+clis = ["antigravity", "claude-code", "codex"]
+brief_effort = "medium"
+plan_effort = "high"
+max_questions = 5
+timeout_seconds = 900
+
 [clis.claude-code]
 enabled = true
 executable = "claude"

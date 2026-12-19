@@ -28,7 +28,19 @@ from ai_router.models import (
     load_models_cache,
     refresh_and_resolve_models,
 )
-from ai_router.process import Invocation, ProcessResult, run_process
+from ai_router.planner import (
+    PlannerError,
+    PlannerInterruptedError,
+    brief_result_to_dict,
+    format_brief_human,
+    load_answers_file,
+    plan_result_to_dict,
+    prepare_plan_output_path,
+    resolve_idea_text,
+    run_brief,
+    run_plan,
+)
+from ai_router.process import INTERRUPT_EXIT_CODE, Invocation, ProcessResult, run_process
 from ai_router.registry import AdapterRegistry, create_default_registry
 from ai_router.router import NoAvailableCliError, Route, Router
 
@@ -78,6 +90,42 @@ def _build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--no-log", action="store_true", help="Non scrivere il registro JSONL.")
         if cmd_name == "route":
             sub.add_argument("--json", action="store_true", help="Stampa la Route in JSON.")
+
+    for plan_cmd, plan_help in (
+        ("brief", "Analizza un'idea, migliora il prompt e prepara domande mirate."),
+        ("plan", "Genera una specifica e un piano di lavoro a passi in sola lettura."),
+    ):
+        sub = subparsers.add_parser(plan_cmd, help=plan_help)
+        sub.add_argument(
+            "idea",
+            help="Idea o richiesta da analizzare ('-' per leggere da stdin in UTF-8).",
+        )
+        sub.add_argument("--cwd", default=None, help="Cartella di lavoro del progetto.")
+        sub.add_argument("--config", default=None, help="Percorso del file config.toml.")
+        sub.add_argument(
+            "--answers",
+            default=None,
+            help="File JSON UTF-8 con le risposte alle domande precedenti.",
+        )
+        sub.add_argument("--json", action="store_true", help="Stampa l'esito in formato JSON.")
+        sub.add_argument("--no-log", action="store_true", help="Non scrivere il registro JSONL.")
+        if plan_cmd == "plan":
+            sub.add_argument(
+                "--out",
+                default=None,
+                help="File Markdown di uscita (relativo a --cwd se non assoluto).",
+            )
+            sub.add_argument(
+                "--force",
+                action="store_true",
+                help="Consente di sovrascrivere il file indicato da --out.",
+            )
+            sub.add_argument(
+                "--size",
+                choices=("piccola", "media", "grande"),
+                default=None,
+                help="Dimensione stimata del compito (piccola riduce l'effort a medium).",
+            )
 
     status_parser = subparsers.add_parser(
         "status",
@@ -265,8 +313,9 @@ def _prepare_runtime(
     *,
     registry: AdapterRegistry | None,
     emit_notifications: bool = True,
+    loaded_config: AppConfig | None = None,
 ) -> tuple[AppConfig, AdapterRegistry, ModelResolution]:
-    raw_config = load_config(config_path)
+    raw_config = loaded_config if loaded_config is not None else load_config(config_path)
     if registry is not None:
         resolution = refresh_and_resolve_models(raw_config, registry)
         _sync_injected_registry_models(raw_config, resolution.config, registry)
@@ -455,6 +504,80 @@ def _handle_run(
         file=sys.stderr,
     )
     return last_returncode
+
+
+def _handle_brief(
+    args: argparse.Namespace,
+    *,
+    registry: AdapterRegistry | None,
+    runner: ProcessRunner | None,
+) -> int:
+    idea = resolve_idea_text(args.idea)
+    answers = load_answers_file(args.answers) if args.answers is not None else ()
+    config, active_registry, resolution = _prepare_runtime(args.config, registry=registry)
+    effective_cwd = args.cwd if args.cwd is not None else config.general.default_cwd
+    result = run_brief(
+        idea,
+        config=config,
+        registry=active_registry,
+        cwd=effective_cwd,
+        answers=answers,
+        runner=runner,
+        no_log=bool(args.no_log),
+        log_path=resolve_log_path(config.general.log_path),
+        resolution=resolution,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(brief_result_to_dict(result), ensure_ascii=False, indent=2))
+    else:
+        print(format_brief_human(result))
+    return 0
+
+
+def _handle_plan(
+    args: argparse.Namespace,
+    *,
+    registry: AdapterRegistry | None,
+    runner: ProcessRunner | None,
+) -> int:
+    idea = resolve_idea_text(args.idea)
+    answers = load_answers_file(args.answers) if args.answers is not None else ()
+    raw_config = load_config(args.config)
+    effective_cwd = args.cwd if args.cwd is not None else raw_config.general.default_cwd
+    out_path = (
+        prepare_plan_output_path(args.out, effective_cwd, force=bool(args.force))
+        if args.out is not None
+        else None
+    )
+
+    config, active_registry, resolution = _prepare_runtime(
+        args.config,
+        registry=registry,
+        loaded_config=raw_config,
+    )
+    result = run_plan(
+        idea,
+        config=config,
+        registry=active_registry,
+        cwd=effective_cwd,
+        answers=answers,
+        size=str(args.size) if args.size is not None else None,
+        out_path=out_path,
+        force=bool(args.force),
+        runner=runner,
+        no_log=bool(args.no_log),
+        log_path=resolve_log_path(config.general.log_path),
+        resolution=resolution,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(plan_result_to_dict(result), ensure_ascii=False, indent=2))
+    elif result.out_path is not None:
+        steps_count = len(result.plan.passi)
+        label = "passo" if steps_count == 1 else "passi"
+        print(f"Piano salvato in {result.out_path} ({steps_count} {label}).")
+    else:
+        print(result.markdown, end="")
+    return 0
 
 
 def _handle_status(args: argparse.Namespace, *, registry: AdapterRegistry | None) -> int:
@@ -667,6 +790,10 @@ def main(
             return _handle_route(args, registry=registry, runner=runner)
         if args.command == "run":
             return _handle_run(args, registry=registry, runner=runner)
+        if args.command == "brief":
+            return _handle_brief(args, registry=registry, runner=runner)
+        if args.command == "plan":
+            return _handle_plan(args, registry=registry, runner=runner)
         if args.command == "status":
             return _handle_status(args, registry=registry)
         if args.command == "enable":
@@ -675,7 +802,10 @@ def main(
             return _handle_toggle(args, enabled=False)
         if args.command == "models":
             return _handle_models(args, registry=registry)
-    except (ConfigError, NoAvailableCliError, ValueError) as exc:
+    except PlannerInterruptedError as exc:
+        print(f"Errore: {exc}", file=sys.stderr)
+        return INTERRUPT_EXIT_CODE
+    except (ConfigError, NoAvailableCliError, PlannerError, ValueError) as exc:
         print(f"Errore: {exc}", file=sys.stderr)
         return 1
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ai_router.adapters.base import CliAdapter
@@ -77,23 +78,33 @@ class Router:
         requirements: TaskRequirements,
         *,
         prompt: str = "",
+        candidates: Sequence[str] | None = None,
     ) -> Route:
         """Restituisce la prima Route compatibile per TaskRequirements già calcolati."""
-        return self.select_routes_for_requirements(requirements, prompt=prompt)[0]
+        return self.select_routes_for_requirements(
+            requirements,
+            prompt=prompt,
+            candidates=candidates,
+        )[0]
 
     def select_routes_for_requirements(
         self,
         requirements: TaskRequirements,
         *,
         prompt: str = "",
+        candidates: Sequence[str] | None = None,
     ) -> list[Route]:
         """Calcola tutte le Route utilizzabili in ordine di preferenza."""
-        candidates = self._candidate_order(requirements.task_kind)
+        if candidates is not None:
+            combined = [*candidates, *self._registry.ids(), *self._config.clis.keys()]
+            ordered_candidates: tuple[str, ...] = tuple(dict.fromkeys(combined))
+        else:
+            ordered_candidates = self._candidate_order(requirements.task_kind)
         fallback_skips: list[str] = []
         disabled_skips: list[str] = []
         selected: list[Route] = []
 
-        for cli_id in candidates:
+        for cli_id in ordered_candidates:
             cli_cfg = self._config.clis.get(cli_id)
             if cli_cfg is None:
                 continue
