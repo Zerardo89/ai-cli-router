@@ -43,6 +43,7 @@ from ai_router.planner import (
 from ai_router.process import INTERRUPT_EXIT_CODE, Invocation, ProcessResult, run_process
 from ai_router.registry import AdapterRegistry, create_default_registry
 from ai_router.router import NoAvailableCliError, Route, Router
+from ai_router.setup_wizard import run_setup
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -133,6 +134,22 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     status_parser.add_argument("--config", default=None, help="Percorso del file config.toml.")
     status_parser.add_argument("--json", action="store_true", help="Stampa lo stato in JSON.")
+
+    setup_parser = subparsers.add_parser(
+        "setup",
+        help="Procedura guidata per scegliere e verificare le CLI AI da collegare.",
+    )
+    setup_parser.add_argument("--config", default=None, help="Percorso del file config.toml.")
+    setup_parser.add_argument(
+        "--clis",
+        default=None,
+        help="Elenco di CLI da attivare separate da virgole (modalità non interattiva).",
+    )
+    setup_parser.add_argument(
+        "--skip-test",
+        action="store_true",
+        help="Salva la configurazione senza eseguire la prova delle CLI.",
+    )
 
     for toggle_name, toggle_help in (
         ("enable", "Attiva una CLI nella configurazione utente o nel file indicato."),
@@ -617,6 +634,21 @@ def _handle_status(args: argparse.Namespace, *, registry: AdapterRegistry | None
     return 0
 
 
+def _handle_setup(
+    args: argparse.Namespace,
+    *,
+    registry: AdapterRegistry | None,
+    runner: ProcessRunner | None,
+) -> int:
+    return run_setup(
+        config_path=args.config,
+        clis=args.clis,
+        skip_test=bool(args.skip_test),
+        registry=registry,
+        runner=runner,
+    )
+
+
 def _handle_toggle(args: argparse.Namespace, *, enabled: bool) -> int:
     written_path = set_cli_enabled(args.config, args.cli, enabled=enabled)
     action_label = "attivata" if enabled else "disattivata"
@@ -796,6 +828,8 @@ def main(
             return _handle_plan(args, registry=registry, runner=runner)
         if args.command == "status":
             return _handle_status(args, registry=registry)
+        if args.command == "setup":
+            return _handle_setup(args, registry=registry, runner=runner)
         if args.command == "enable":
             return _handle_toggle(args, enabled=True)
         if args.command == "disable":
@@ -805,7 +839,15 @@ def main(
     except PlannerInterruptedError as exc:
         print(f"Errore: {exc}", file=sys.stderr)
         return INTERRUPT_EXIT_CODE
-    except (ConfigError, NoAvailableCliError, PlannerError, ValueError) as exc:
+    except NoAvailableCliError as exc:
+        print(f"Errore: {exc}", file=sys.stderr)
+        if args.command in ("route", "run", "brief", "plan"):
+            print(
+                "Suggerimento: usa 'ai-router setup' per scegliere le CLI da collegare.",
+                file=sys.stderr,
+            )
+        return 1
+    except (ConfigError, PlannerError, ValueError) as exc:
         print(f"Errore: {exc}", file=sys.stderr)
         return 1
 

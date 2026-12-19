@@ -26,6 +26,9 @@ class AntigravityAdapter(CliAdapter):
     """Adattatore per lanciare Antigravity CLI (`agy`)."""
 
     id = "antigravity"
+    display_name = "Antigravity"
+    login_args: tuple[str, ...] = ("login",)
+    install_url = "https://antigravity.google/download"
 
     def __init__(
         self,

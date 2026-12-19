@@ -12,6 +12,9 @@ class CodexAdapter(CliAdapter):
     """Adattatore per lanciare Codex CLI in modalità non interattiva."""
 
     id = "codex"
+    display_name = "Codex"
+    login_args: tuple[str, ...] = ("login",)
+    install_url = "https://github.com/openai/codex"
 
     def __init__(
         self,

@@ -12,6 +12,9 @@ class ClaudeCodeAdapter(CliAdapter):
     """Adattatore per lanciare Claude Code in modalità non interattiva."""
 
     id = "claude-code"
+    display_name = "Claude Code"
+    login_args: tuple[str, ...] = ("auth", "login")
+    install_url = "https://code.claude.com/docs/en/setup"
 
     def __init__(
         self,

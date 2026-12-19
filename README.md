@@ -1,6 +1,124 @@
-# AI CLI Router 0.4
+# AI CLI Router 0.5
 
-Strumento da riga di comando (Python 3.11+, sola libreria standard) che classifica ogni richiesta e sceglie **quale CLI AI usare, quale modello e quale livello di effort**, avviando il comando in streaming con aggiornamento automatico dei modelli, fallback sicuro e registro JSONL delle decisioni.
+## Cosa fa
+
+AI CLI Router è un comando da terminale che guarda la tua richiesta e sceglie da solo quale assistente AI usare tra quelli installati sul tuo PC. Imposta automaticamente il modello e il livello di impegno più adatti al compito, così non devi ricordare flag diversi per ogni strumento. Se una CLI non è disponibile o ha finito la quota, passa in sicurezza alla successiva configurata.
+
+## Come funziona il collegamento
+
+Il router usa direttamente le CLI AI già installate sul tuo PC con l'accesso che hai già effettuato. Non ti chiede e non salva mai password, token o chiavi API: quando serve autenticarsi, apre la procedura di accesso ufficiale della singola CLI. Ogni richiesta viene eseguita con i tuoi programmi e consuma normalmente la quota del tuo abbonamento.
+
+## Cosa serve
+
+- **Sistema operativo**: Windows (macOS e Linux non sono ancora stati provati).
+- **Python 3.11 o superiore**: scaricabile da https://www.python.org/downloads/windows/ (durante l'installazione spunta *Add python.exe to PATH*).
+- **Almeno una CLI AI installata**:
+  - **Claude Code** (`claude`): https://code.claude.com/docs/en/setup
+  - **Codex** (`codex`): https://github.com/openai/codex
+  - **Antigravity** (`agy`): https://antigravity.google/download
+
+## Installazione
+
+### Metodo rapido (doppio clic)
+
+1. Scarica il progetto in formato ZIP dalla pagina GitHub (**Code > Download ZIP**).
+2. Estrai la cartella sul tuo PC.
+3. Fai doppio clic su `installa.cmd`: installa `ai-router` e avvia subito la configurazione guidata per scegliere quali CLI collegare.
+
+### Alternativa da terminale
+
+Apri PowerShell o il Prompt dei comandi nella cartella estratta ed esegui:
+
+```powershell
+python -m pip install .
+ai-router setup
+```
+
+Per l'uso non interattivo (ad esempio in uno script) puoi indicare subito le CLI da collegare:
+
+```powershell
+ai-router setup --clis claude-code,antigravity
+```
+
+## Esempio della configurazione guidata
+
+Durante `ai-router setup` vedrai domande simili a queste:
+
+```text
+Configurazione guidata di ai-router
+Usa le CLI già installate sul PC con i tuoi account: non chiede né salva password o chiavi.
+
+CLI rilevate:
+- Claude Code (claude-code): installata (2.1.300)
+- Codex (codex): non installata — https://github.com/openai/codex
+- Antigravity (antigravity): installata (1.5.30)
+
+Le CLI non installate restano disattivate. Rilancia 'ai-router setup' dopo averle installate.
+Vuoi collegare Claude Code? [S/n] s
+Vuoi collegare Antigravity? [S/n] s
+Configurazione salvata in C:\Users\tuo-utente\.ai-router\config.toml.
+Provo se rispondono? Usa una piccola parte della quota. [S/n] s
+Prova di Claude Code...
+  Claude Code: OK
+Prova di Antigravity...
+  Antigravity: OK
+
+Riepilogo configurazione:
+- Collegate e funzionanti: Claude Code (claude-code), Antigravity (antigravity)
+- Collegate ma non verificate/non funzionanti: nessuna
+- Non collegate: Codex (codex)
+
+Prova: ai-router run "Spiega cosa fa questo progetto" --read-only
+```
+
+## Primi comandi
+
+```powershell
+# Controlla le CLI collegate, le versioni e lo stato della quota
+ai-router status
+
+# Vedi quale CLI e modello verrebbero scelti senza eseguire nulla
+ai-router route "Spiega cosa fa questo progetto" --read-only
+
+# Esegui la tua prima richiesta in sola lettura
+ai-router run "Spiega cosa fa questo progetto" --read-only
+
+# Analizza un'idea e prepara domande prima di scrivere codice
+ai-router brief "Voglio un'app per tenere nota delle spese"
+```
+
+## Cambiare idea dopo l'installazione
+
+Puoi modificare le CLI collegate in qualsiasi momento:
+
+```powershell
+# Ripeti la configurazione guidata (propone come predefinite le scelte attuali)
+ai-router setup
+
+# Attiva o disattiva una singola CLI al volo
+ai-router enable codex
+ai-router disable codex
+```
+
+## Problemi comuni
+
+- **Avviso di Windows (SmartScreen) al doppio clic su `installa.cmd`**: Windows può mostrare un avviso di sicurezza perché il file è stato scaricato da internet e non è firmato digitalmente. Puoi fare clic destro su `installa.cmd` e aprirlo con il Blocco note per leggerlo tutto; se ti fidi, nell'avviso scegli **Ulteriori informazioni** > **Esegui comunque**, oppure usa l'alternativa da terminale (`python -m pip install .` e `ai-router setup`).
+- **CLI non trovata**: installa la CLI dal link nella sezione *Cosa serve*, apri un nuovo terminale per aggiornare il `PATH` e rilancia `ai-router setup`.
+- **Accesso scaduto**: esegui di nuovo l'accesso ufficiale della CLI (`claude auth login`, `codex login` oppure `agy login`), oppure rilancia `ai-router setup` per farti guidare.
+- **Comando `ai-router` non trovato**: chiudi e riapri il terminale; se il problema resta, puoi sempre sostituire `ai-router` con `py -3 -m ai_router.cli` (oppure `python -m ai_router.cli`).
+- **Quota finita**: verifica con `ai-router status`. Se hai collegato più di una CLI, il router passa automaticamente a un'altra CLI disponibile; altrimenti attendi il rinnovo della quota o collega un'altra CLI con `ai-router setup`.
+
+## Disinstallazione
+
+Per rimuovere il comando esegui:
+
+```powershell
+python -m pip uninstall ai-router
+```
+
+Se vuoi eliminare anche le impostazioni salvate, la cache modelli e i registri, cancella la cartella `.ai-router` dentro la tua cartella utente (su Windows `C:\Users\<tuo-utente>\.ai-router`).
+
+---
 
 ## CLI supportate
 
@@ -10,15 +128,9 @@ Strumento da riga di comando (Python 3.11+, sola libreria standard) che classifi
 
 Tutte e tre le CLI supportano `--effort` / `model_reasoning_effort` con valori `low`, `medium`, `high`, `xhigh`, `max` e modalità esplicite di sola lettura o scrittura (nessun flag di bypass permessi).
 
-## Installazione
+## Sviluppo e controlli locali
 
 Richiede Python `>= 3.11`. Nessuna dipendenza runtime esterna.
-
-```powershell
-python -m pip install -e .
-```
-
-Per eseguire test e controlli statici in locale:
 
 ```powershell
 python -m pip install -e ".[dev]"

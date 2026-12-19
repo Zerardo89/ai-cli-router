@@ -21,6 +21,9 @@ class CliAdapter(ABC):
     """Interfaccia astratta che ogni adattatore CLI deve implementare."""
 
     id: str
+    display_name: str = ""
+    login_args: tuple[str, ...] = ()
+    install_url: str = ""
     supported_models: Sequence[str]
     supported_efforts: Sequence[str]
 
