@@ -1,0 +1,387 @@
+[general]
+default_cwd = "."
+log_path = "logs/decisions.jsonl"
+prompt_preview_chars = 160
+log_prompt = false
+
+[classifier]
+mode = "auto"
+provider_timeout_seconds = 45
+long_prompt_chars = 600
+many_files_threshold = 4
+read_only_if_question = true
+max_prompt_head_chars = 4000
+max_prompt_tail_chars = 1000
+
+[[classifier.providers]]
+cli = "antigravity"
+model = "gemini-helium"
+
+[[classifier.providers]]
+cli = "claude-code"
+model = "claude-haiku-5-5"
+
+[classifier.rules]
+read_only_keywords = [
+  "spiega",
+  "explain",
+  "analizza",
+  "analyze",
+  "riassumi",
+  "summarize",
+  "cos'è",
+  "cosa fa",
+  "come funziona",
+  "leggi",
+  "read",
+  "mostra",
+  "show",
+  "elenca",
+  "list",
+  "cerca",
+  "search",
+  "trova",
+  "find",
+  "perché",
+  "why",
+  "domanda",
+  "question",
+]
+
+# Radici di verbi italiani sicure per il confronto a inizio parola.
+code_write_stems = [
+  "implement",
+  "aggiung",
+  "scriv",
+  "modific",
+  "aggiorn",
+  "corregg",
+  "risolv",
+  "elimin",
+  "cancell",
+  "rimuov",
+  "rinomin",
+  "sostitu",
+  "traduc",
+  "convert",
+  "rifattorizz",
+  "svilupp",
+  "abilit",
+  "disabilit",
+]
+
+# Forme esplicite (radici ambigue + forme verbali inglesi equivalenti).
+code_write_keywords = [
+  "crea",
+  "crei",
+  "creo",
+  "creare",
+  "creato",
+  "creata",
+  "creati",
+  "create",
+  "creiamo",
+  "creano",
+  "creando",
+  "sistema",
+  "sistemi",
+  "sistemo",
+  "sistemare",
+  "sistemato",
+  "sistemata",
+  "sistemati",
+  "sistemate",
+  "sistemiamo",
+  "sistemano",
+  "sistemando",
+  "sposta",
+  "sposti",
+  "sposto",
+  "spostare",
+  "spostato",
+  "spostata",
+  "spostati",
+  "spostate",
+  "spostiamo",
+  "spostano",
+  "spostando",
+  "cambia",
+  "cambi",
+  "cambio",
+  "cambiare",
+  "cambiato",
+  "cambiata",
+  "cambiati",
+  "cambiate",
+  "cambiamo",
+  "cambiano",
+  "cambiando",
+  "genera",
+  "generi",
+  "genero",
+  "generare",
+  "generato",
+  "generata",
+  "generati",
+  "generate",
+  "generiamo",
+  "generano",
+  "generando",
+  "installa",
+  "installi",
+  "installo",
+  "installare",
+  "installato",
+  "installata",
+  "installati",
+  "installate",
+  "installiamo",
+  "installano",
+  "installando",
+  "configura",
+  "configuri",
+  "configuro",
+  "configurare",
+  "configurato",
+  "configurata",
+  "configurati",
+  "configurate",
+  "configuriamo",
+  "configurano",
+  "configurando",
+  "implement",
+  "implements",
+  "implemented",
+  "implementing",
+  "add",
+  "adds",
+  "added",
+  "adding",
+  "write",
+  "writes",
+  "wrote",
+  "written",
+  "writing",
+  "creates",
+  "created",
+  "creating",
+  "modify",
+  "modifies",
+  "modified",
+  "modifying",
+  "update",
+  "updates",
+  "updated",
+  "updating",
+  "fix",
+  "fixes",
+  "fixed",
+  "fixing",
+  "resolve",
+  "resolves",
+  "resolved",
+  "resolving",
+  "delete",
+  "deletes",
+  "deleted",
+  "deleting",
+  "remove",
+  "removes",
+  "removed",
+  "removing",
+  "rename",
+  "renames",
+  "renamed",
+  "renaming",
+  "move",
+  "moves",
+  "moved",
+  "moving",
+  "replace",
+  "replaces",
+  "replaced",
+  "replacing",
+  "translate",
+  "translates",
+  "translated",
+  "translating",
+  "change",
+  "changes",
+  "changed",
+  "changing",
+  "convert",
+  "converts",
+  "converted",
+  "converting",
+  "refactor",
+  "refactors",
+  "refactored",
+  "refactoring",
+  "develop",
+  "develops",
+  "developed",
+  "developing",
+  "generates",
+  "generated",
+  "generating",
+  "install",
+  "installs",
+  "installed",
+  "installing",
+  "configure",
+  "configures",
+  "configured",
+  "configuring",
+  "enable",
+  "enables",
+  "enabled",
+  "enabling",
+  "disable",
+  "disables",
+  "disabled",
+  "disabling",
+]
+
+review_keywords = [
+  "revisione",
+  "revisiona",
+  "revisionare",
+  "review",
+  "audit",
+  "ispeziona",
+  "inspect",
+  "code review",
+  "controlla il codice",
+  "valuta",
+  "evaluate",
+  "critica",
+  "critique",
+]
+
+critical_keywords = [
+  "schema",
+  "sicurezza",
+  "security",
+  "autenticazione",
+  "authentication",
+  "auth",
+  "multi-tenant",
+  "multitenant",
+  "isolamento",
+  "isolation",
+  "logica di business",
+  "business logic",
+  "migrazione",
+  "migration",
+  "permessi",
+  "permissions",
+  "rls",
+  "crittografia",
+  "encryption",
+  "pagamenti",
+  "payments",
+  "token",
+  "segreti",
+  "secrets",
+  "database",
+  "tabella",
+  "tabelle",
+  "password",
+  "credenziali",
+  "utenti",
+  "policy",
+  "produzione",
+  "cancellazione di massa",
+]
+
+coordination_keywords = [
+  "coordina",
+  "coordinate",
+  "pianifica",
+  "plan",
+  "architettura",
+  "architecture",
+  "brief",
+  "orchestra",
+  "roadmap",
+  "spec",
+  "specifica",
+]
+
+[routing]
+read_only_clis = ["claude-code", "codex", "antigravity"]
+code_write_clis = ["antigravity", "codex", "claude-code"]
+critical_clis = ["antigravity", "claude-code", "codex"]
+review_clis = ["antigravity", "claude-code", "codex"]
+coordination_clis = ["claude-code", "codex", "antigravity"]
+review_mode = "antigravity"
+safe_write_fallback_patterns = [
+  "model.*not found",
+  "model_not_found",
+  "unknown model",
+  "invalid model",
+  "is not recognized as a known model",
+  "model.*unavailable",
+  "model.*not supported",
+  "modello non disponibile",
+  "unauthorized",
+  "not authenticated",
+  "authentication.*failed",
+  "auth.*required",
+  "login required",
+  "please log in",
+  "invalid api key",
+  "missing api key",
+  "quota (?:exceeded|exhausted)",
+  "insufficient_quota",
+  "rate limit",
+  "too many requests",
+  "\\bstatus\\W{0,3}429\\b",
+  "usage limit",
+  "limit reached",
+]
+
+[models]
+auto_update = true
+refresh_hours = 12
+known_families = [
+  "neon",
+  "carbon",
+  "hydrogen",
+  "helium",
+  "pro-orchestrator",
+  "pro-orchestrator-neon",
+  "claude-opus",
+  "claude-sonnet",
+]
+
+[clis.claude-code]
+enabled = true
+executable = "claude"
+cheap_model = "claude-haiku-5-5"
+default_model = "sonnet"
+capable_model = "opus"
+review_model = "opus"
+effort_supported = true
+timeout_seconds = 3600
+
+[clis.codex]
+enabled = true
+executable = "codex"
+cheap_model = "gpt-6-luna"
+default_model = "gpt-6-luna"
+capable_model = "gpt-6-luna"
+review_model = "gpt-6-luna"
+effort_supported = true
+timeout_seconds = 3600
+
+[clis.antigravity]
+enabled = true
+executable = "agy"
+cheap_model = "gemini-helium"
+default_model = "gemini-helium"
+capable_model = "gemini-4-neon"
+review_model = "gemini-4-neon"
+effort_supported = true
+timeout_seconds = 3600
+min_quota_fraction = 0.02
