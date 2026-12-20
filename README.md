@@ -2,6 +2,8 @@
 
 **Italiano** | [English](README.en.md)
 
+[![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/zerardo89)
+
 ## Cos'è
 
 Se usi più assistenti AI da terminale (Claude Code, Codex, Antigravity), ogni volta devi decidere quale lanciare, quale modello scegliere e quale livello di impegno (effort) impostare. Ogni strumento ha opzioni e nomi diversi.

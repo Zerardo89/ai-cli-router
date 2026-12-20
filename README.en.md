@@ -2,6 +2,8 @@
 
 [Italiano](README.md) | **English**
 
+[![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/zerardo89)
+
 > **Note on language:** Program messages, `brief`/`plan` prompts, and the optional Claude Code rule are currently in Italian only. Task classification recognizes requests in both Italian and English. For full technical details, see the [Italian README](README.md).
 
 ## What it is
