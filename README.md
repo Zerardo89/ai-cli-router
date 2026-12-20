@@ -100,6 +100,18 @@ ai-router enable codex
 ai-router disable codex
 ```
 
+## Uso automatico con Claude Code (facoltativo)
+
+Senza alcuna regola aggiuntiva, usi i comandi di `ai-router` a mano dal terminale. Se usi Claude Code e preferisci che sia Claude a chiamare `ai-router` da solo (per fare domande, preparare piani e far scrivere il codice alle CLI collegate), puoi aggiungere la regola pronta all'uso:
+
+1. Apri [docs/regola-claude.md](docs/regola-claude.md) e copiane tutto il contenuto.
+2. Incollalo in fondo a `C:\Users\<tuo-utente>\.claude\CLAUDE.md` per usarlo su tutti i progetti (crea il file se manca), oppure nel `CLAUDE.md` di un solo progetto.
+3. Apri una nuova sessione di Claude Code.
+
+Alla prima volta Claude può chiederti il permesso di eseguire `ai-router`. Per tornare indietro basta togliere quel testo dal file `CLAUDE.md`.
+
+Tieni presente che ogni passo consuma la quota delle CLI collegate e che le CLI modificano davvero i file del progetto: meglio usare `git` per controllare sempre le modifiche e poter tornare indietro facilmente.
+
 ## Problemi comuni
 
 - **Avviso di Windows (SmartScreen) al doppio clic su `installa.cmd`**: Windows può mostrare un avviso di sicurezza perché il file è stato scaricato da internet e non è firmato digitalmente. Puoi fare clic destro su `installa.cmd` e aprirlo con il Blocco note per leggerlo tutto; se ti fidi, nell'avviso scegli **Ulteriori informazioni** > **Esegui comunque**, oppure usa l'alternativa da terminale (`python -m pip install .` e `ai-router setup`).
@@ -256,3 +268,7 @@ L'architettura separa `Router` (`ai_router/router.py`) dagli adattatori concreti
 1. Crea un adattatore in `ai_router/adapters/<nuova_cli>.py` che eredita da `CliAdapter` (`ai_router/adapters/base.py`) e implementa `build_command(...) -> Invocation`.
 2. Registra la factory in `DEFAULT_ADAPTER_FACTORIES` dentro `ai_router/registry.py`.
 3. Aggiungi `[clis.<nuova_cli>]` in `ai_router/default_config.toml` (o in `~/.ai-router/config.toml`).
+
+## Licenza
+
+Questo progetto è distribuito con licenza MIT. Vedi il file [LICENSE](LICENSE) per il testo completo.
