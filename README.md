@@ -352,3 +352,7 @@ L'architettura separa `Router` (`ai_router/router.py`) dagli adattatori concreti
 ## Licenza
 
 Questo progetto è distribuito con licenza MIT. Vedi il file [LICENSE](LICENSE) per il testo completo.
+
+## Sostieni il progetto
+
+AI CLI Router è gratuito. Se ti è utile, puoi [offrirmi un caffè su Ko-fi](https://ko-fi.com/zerardo89). ☕

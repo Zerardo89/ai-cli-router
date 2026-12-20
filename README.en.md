@@ -254,3 +254,7 @@ mypy --strict ai_router tests
 ## License
 
 This project is distributed under the MIT License. See [LICENSE](LICENSE) for the full text.
+
+## Support the project
+
+AI CLI Router is free. If you find it useful, you can [buy me a coffee on Ko-fi](https://ko-fi.com/zerardo89). ☕
