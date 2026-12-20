@@ -1,12 +1,92 @@
 # AI CLI Router 0.5
 
-## Cosa fa
+**Italiano** | [English](README.en.md)
 
-AI CLI Router è un comando da terminale che guarda la tua richiesta e sceglie da solo quale assistente AI usare tra quelli installati sul tuo PC. Imposta automaticamente il modello e il livello di impegno più adatti al compito, così non devi ricordare flag diversi per ogni strumento. Se una CLI non è disponibile o ha finito la quota, passa in sicurezza alla successiva configurata.
+## Cos'è
 
-## Come funziona il collegamento
+Se usi più assistenti AI da terminale (Claude Code, Codex, Antigravity), ogni volta devi decidere quale lanciare, quale modello scegliere e quale livello di impegno (effort) impostare. Ogni strumento ha opzioni e nomi diversi.
 
-Il router usa direttamente le CLI AI già installate sul tuo PC con l'accesso che hai già effettuato. Non ti chiede e non salva mai password, token o chiavi API: quando serve autenticarsi, apre la procedura di accesso ufficiale della singola CLI. Ogni richiesta viene eseguita con i tuoi programmi e consuma normalmente la quota del tuo abbonamento.
+AI CLI Router è un comando da terminale che legge la tua richiesta, sceglie al posto tuo la CLI, il modello e l'effort, e la esegue con il programma già installato sul tuo PC. Se la prima CLI non è disponibile o ha esaurito la quota, passa alla successiva configurata quando è sicuro farlo.
+
+È utile a chi ha almeno una (meglio due o più) di queste CLI installate e lavora da terminale su progetti di codice.
+
+Cosa **non** è:
+- non è un modello AI;
+- non è un servizio online;
+- non dà accesso gratuito ai modelli;
+- non sostituisce gli abbonamenti alle singole CLI.
+
+## Come funziona
+
+```text
+richiesta -> analisi -> scelta -> esecuzione -> risposta
+```
+
+1. **Analisi.** Per impostazione predefinita un modello veloce di una CLI collegata classifica la richiesta (prima `gemini-helium` via Antigravity, poi `claude-haiku-5-5` via Claude Code). Se non risponde, oppure se passi `--rules`, decidono regole locali basate su parole chiave. La classificazione individua il tipo di compito (sola lettura, scrittura, revisione, coordinamento), la complessità (`low`, `medium`, `high`) e la presenza di argomenti delicati (sicurezza, autenticazione, password, database, pagamenti e simili).
+
+2. **Scelta.** In base alla classificazione, il router sceglie la fascia del modello, l'effort e l'ordine delle CLI:
+
+   | Tipo di richiesta | Fascia del modello | Effort | Prima CLI predefinita |
+   | --- | --- | --- | --- |
+   | domanda semplice | economica (`cheap`) | `low` | Claude Code |
+   | domanda di media complessità | predefinita (`default`) | `medium` | Claude Code |
+   | domanda complessa | avanzata (`capable`) | `high` | Claude Code |
+   | scrittura semplice | predefinita (`default`) | `low` | Antigravity |
+   | scrittura media | predefinita (`default`) | `medium` | Antigravity |
+   | scrittura complessa o su argomenti delicati | avanzata (`capable`) | `high` | Antigravity |
+   | revisione | revisione (`review`) | `medium` o `high` | Antigravity |
+   | coordinamento | predefinita (`default`) o avanzata (`capable`) | `medium` o `high` | Claude Code |
+
+   Regole fisse:
+   - 4 o più file indicati con `--files` fanno trattare il compito come complesso (`high`).
+   - I livelli `xhigh` e `max` non vengono mai scelti automaticamente.
+   - Ordine delle CLI e modelli per ogni fascia si cambiano in `~/.ai-router/config.toml`.
+
+   Modelli predefiniti per CLI e fascia (da `ai_router/default_config.toml`):
+
+   | CLI | Economica (`cheap`) | Predefinita (`default`) | Avanzata (`capable`) | Revisione (`review`) |
+   | --- | --- | --- | --- | --- |
+   | Claude Code (`claude-code`) | `claude-haiku-5-5` | `sonnet` | `opus` | `opus` |
+   | Codex (`codex`) | `gpt-6-luna` | `gpt-6-luna` | `gpt-6-luna` | `gpt-6-luna` |
+   | Antigravity (`antigravity`) | `gemini-helium` | `gemini-helium` | `gemini-4-neon` | `gemini-4-neon` |
+
+3. **Disponibilità.** Il router salta le CLI disattivate, non installate, incompatibili con il prompt o con quota esaurita. La quota è leggibile localmente solo per Antigravity.
+
+4. **Esecuzione.** Lancia la CLI scelta nella cartella del progetto, in sola lettura oppure in scrittura a seconda del compito, e mostra la risposta mentre arriva.
+
+5. **Riserva.** Se una CLI fallisce, passa alla successiva solo quando è sicuro. In scrittura il passaggio avviene solo per errori riconosciuti di modello non disponibile, accesso o quota, per non far lavorare due CLI sugli stessi file. Non passa mai ad un'altra CLI dopo timeout o Ctrl+C.
+
+Esempio reale:
+
+```powershell
+ai-router route "Correggi il controllo della password nel login" --write --files 2
+```
+
+Anche se i file sono solo 2, la richiesta viene forzata in scrittura (`--write`) e riguarda un argomento delicato (la password). Il router la classifica quindi come critica, sceglie un modello di fascia avanzata con effort `high` e propone come prima CLI Antigravity (seguita da Claude Code e Codex se la prima non è disponibile). `route` non esegue il compito e non modifica file, ma l'analisi iniziale può interrogare un modello veloce e usare una piccola parte della quota (con `--rules` l'analisi resta locale).
+
+## Dall'idea al piano
+
+Quando non hai ancora le idee chiare su cosa costruire, puoi passare da un'idea grezza al lavoro vero a passi separati:
+
+```text
+brief (domande) -> risposte -> plan (specifica e passi) -> run (un passo alla volta)
+```
+
+- `brief` analizza l'idea e prepara domande mirate senza scrivere file del progetto.
+- Tu rispondi alle domande (a mano o in un file JSON passato con `--answers`).
+- `plan` usa l'idea e le risposte per produrre una specifica e un piano di lavoro a passi, sempre in sola lettura.
+- `run` esegue un singolo passo alla volta.
+
+Il router non esegue mai da solo tutto il piano: ogni passo viene lanciato da te, oppure da Claude Code se attivi la regola facoltativa.
+
+## Collegamento, dati e sicurezza
+
+- Usa le CLI già installate sul PC con l'accesso già effettuato.
+- Non chiede né salva password, token o chiavi API: quando serve autenticarsi, apre la procedura di accesso ufficiale della singola CLI.
+- Le richieste vengono inviate ai fornitori delle CLI usate, anche per l'analisi iniziale. Con `--rules` l'analisi resta sul PC, ma l'esecuzione usa comunque la CLI scelta e consuma la quota del tuo abbonamento.
+- Non inserire segreti (password, chiavi, token) nelle richieste.
+- Il registro locale (`~/.ai-router/logs/decisions.jsonl`) per impostazione predefinita salva solo la lunghezza della richiesta, non il testo.
+- Non usa opzioni che saltano i permessi delle CLI.
 
 ## Cosa serve
 
@@ -77,7 +157,7 @@ Prova: ai-router run "Spiega cosa fa questo progetto" --read-only
 # Controlla le CLI collegate, le versioni e lo stato della quota
 ai-router status
 
-# Vedi quale CLI e modello verrebbero scelti senza eseguire nulla
+# Vedi quale CLI e modello verrebbero scelti senza eseguire il compito (l'analisi iniziale può usare quota; con --rules resta locale)
 ai-router route "Spiega cosa fa questo progetto" --read-only
 
 # Esegui la tua prima richiesta in sola lettura
