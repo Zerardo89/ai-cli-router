@@ -36,7 +36,7 @@ from ai_router.models import (
     save_models_cache,
 )
 from ai_router.process import Invocation, ProcessResult
-from ai_router.registry import AdapterRegistry
+from ai_router.registry import AdapterRegistry, create_default_registry
 from tests.conftest import CatalogFakeAdapter, FakeAdapter, make_fake_registry
 
 
@@ -146,6 +146,8 @@ def test_resolve_models_upgrades_same_family_to_highest_version(app_config: AppC
             "gemini-4-neon",
             "gemini-4.5-neon",
             "gemini-5-neon",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
         )
     }
     resolution = resolve_models(app_config, catalog)
@@ -204,6 +206,10 @@ def test_resolve_models_keeps_configured_when_default_also_missing(app_config: A
         default_model="gemini-4-hydrogen",
         capable_model="gemini-4-neon",
         review_model="gemini-4-neon",
+        cheap_fallback_model="",
+        default_fallback_model="",
+        capable_fallback_model="",
+        review_fallback_model="",
     )
     cfg = replace(app_config, clis=clis)
 
@@ -223,6 +229,8 @@ def test_resolve_models_reports_new_family_without_adopting_and_respects_ack(
         "antigravity": (
             "gemini-helium",
             "gemini-4-neon",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
             "gemini-5-nova",
             "gemini-6-nova",
         )
@@ -244,6 +252,187 @@ def test_resolve_models_reports_new_family_without_adopting_and_respects_ack(
     res2 = resolve_models(app_config, catalog, acknowledged_families=cache.acknowledged_families)
     assert res2.new_families == ()
     assert res2.new_models == ()
+
+
+def test_resolve_models_keeps_fallback_models_when_present_in_catalog(
+    app_config: AppConfig,
+) -> None:
+    catalog = {
+        "antigravity": (
+            "gemini-helium",
+            "gemini-4-neon",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+        )
+    }
+    resolution = resolve_models(app_config, catalog)
+    agy = resolution.config.clis["antigravity"]
+    assert agy.cheap_fallback_model == "claude-sonnet-5-5"
+    assert agy.default_fallback_model == "claude-sonnet-5-5"
+    assert agy.capable_fallback_model == "claude-opus-5-5"
+    assert agy.review_fallback_model == "claude-opus-5-5"
+    assert resolution.updates == ()
+
+
+def test_resolve_models_upgrades_fallback_models_in_same_family(app_config: AppConfig) -> None:
+    catalog = {
+        "antigravity": (
+            "gemini-helium",
+            "gemini-4-neon",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
+            "claude-opus-5-5",
+        )
+    }
+    resolution = resolve_models(app_config, catalog)
+    agy = resolution.config.clis["antigravity"]
+    assert agy.cheap_fallback_model == "claude-sonnet-5-6"
+    assert agy.default_fallback_model == "claude-sonnet-5-6"
+    assert agy.capable_fallback_model == "claude-opus-5-5"
+    assert agy.review_fallback_model == "claude-opus-5-5"
+    assert resolution.updates == (
+        "antigravity.cheap_fallback: claude-sonnet-5-5 -> claude-sonnet-5-6",
+        "antigravity.default_fallback: claude-sonnet-5-5 -> claude-sonnet-5-6",
+    )
+
+
+def test_resolve_models_skips_missing_fallback_models_never_falling_back_to_gemini(
+    app_config: AppConfig,
+) -> None:
+    catalog = {"antigravity": ("gemini-helium", "gemini-4-neon")}
+    resolution = resolve_models(app_config, catalog)
+    agy = resolution.config.clis["antigravity"]
+    assert agy.cheap_fallback_model == ""
+    assert agy.default_fallback_model == ""
+    assert agy.capable_fallback_model == ""
+    assert agy.review_fallback_model == ""
+    assert resolution.updates == ()
+
+    # Anche con una versione più vecchia in catalogo della stessa famiglia, la riserva è saltata
+    clis = dict(app_config.clis)
+    clis["antigravity"] = replace(
+        clis["antigravity"],
+        cheap_fallback_model="",
+        default_fallback_model="claude-sonnet-5-6",
+        capable_fallback_model="claude-opus-5-5",
+        review_fallback_model="",
+    )
+    cfg_custom = replace(app_config, clis=clis)
+    res_older = resolve_models(
+        cfg_custom,
+        {
+            "antigravity": (
+                "gemini-helium",
+                "gemini-4-neon",
+                "claude-sonnet-5-5",
+                "claude-opus-5-5",
+            )
+        },
+    )
+    agy_older = res_older.config.clis["antigravity"]
+    assert agy_older.cheap_fallback_model == ""
+    assert agy_older.default_fallback_model == ""
+    assert agy_older.capable_fallback_model == "claude-opus-5-5"
+    assert agy_older.review_fallback_model == ""
+    assert res_older.updates == ()
+
+
+def test_resolve_models_keeps_fallback_models_without_catalog_or_auto_update_false(
+    app_config: AppConfig,
+) -> None:
+    res_no_catalog = resolve_models(app_config, {})
+    agy_no_cat = res_no_catalog.config.clis["antigravity"]
+    assert agy_no_cat.cheap_fallback_model == "claude-sonnet-5-5"
+    assert agy_no_cat.default_fallback_model == "claude-sonnet-5-5"
+    assert agy_no_cat.capable_fallback_model == "claude-opus-5-5"
+    assert agy_no_cat.review_fallback_model == "claude-opus-5-5"
+    assert res_no_catalog.updates == ()
+
+    cfg_no_auto = replace(app_config, models=replace(app_config.models, auto_update=False))
+    res_no_auto = resolve_models(
+        cfg_no_auto,
+        {"antigravity": ("gemini-helium", "gemini-4-neon")},
+    )
+    agy_no_auto = res_no_auto.config.clis["antigravity"]
+    assert agy_no_auto.cheap_fallback_model == "claude-sonnet-5-5"
+    assert agy_no_auto.default_fallback_model == "claude-sonnet-5-5"
+    assert agy_no_auto.capable_fallback_model == "claude-opus-5-5"
+    assert agy_no_auto.review_fallback_model == "claude-opus-5-5"
+    assert res_no_auto.updates == ()
+
+
+def test_default_registry_includes_fallback_models_in_supported_models(
+    app_config: AppConfig,
+) -> None:
+    registry = create_default_registry(app_config)
+    agy = registry.get("antigravity")
+    assert agy is not None
+    assert agy.supported_models == (
+        "gemini-helium",
+        "gemini-4-neon",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+    )
+    claude = registry.get("claude-code")
+    codex = registry.get("codex")
+    assert claude is not None and "" not in claude.supported_models
+    assert codex is not None and "" not in codex.supported_models
+
+
+def test_injected_registry_sync_includes_resolved_fallback_models(
+    temp_config_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry, agy = _make_catalog_registry(
+        antigravity_catalog=(
+            "gemini-helium",
+            "gemini-4-neon",
+            "claude-sonnet-5-6",
+            "claude-opus-5-5",
+        )
+    )
+    rc = cli.main(
+        [
+            "route",
+            "--rules",
+            "--json",
+            "--no-log",
+            "--config",
+            str(temp_config_path),
+            "Implementa una funzione di utilità",
+        ],
+        registry=registry,
+    )
+    assert rc == 0
+    capsys.readouterr()
+    assert "claude-sonnet-5-6" in agy.supported_models
+    assert "claude-opus-5-5" in agy.supported_models
+    assert "" not in agy.supported_models
+
+
+def test_injected_registry_sync_omits_skipped_empty_fallback_models(
+    temp_config_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry, agy = _make_catalog_registry(
+        antigravity_catalog=("gemini-helium", "gemini-4-neon")
+    )
+    rc = cli.main(
+        [
+            "route",
+            "--rules",
+            "--json",
+            "--no-log",
+            "--config",
+            str(temp_config_path),
+            "Implementa una funzione di utilità",
+        ],
+        registry=registry,
+    )
+    assert rc == 0
+    capsys.readouterr()
+    assert "" not in agy.supported_models
+    assert agy.supported_models == ("gemini-helium", "gemini-4-neon")
 
 
 def test_cache_valid_expired_corrupt_and_future_date(app_config: AppConfig) -> None:

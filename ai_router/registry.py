@@ -19,6 +19,10 @@ def _models_from_config(cfg: CliConfig) -> tuple[str, ...]:
         cfg.default_model,
         cfg.capable_model,
         cfg.review_model,
+        cfg.cheap_fallback_model,
+        cfg.default_fallback_model,
+        cfg.capable_fallback_model,
+        cfg.review_fallback_model,
     ]
     return tuple(dict.fromkeys(model for model in ordered if model))
 

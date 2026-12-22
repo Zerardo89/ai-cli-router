@@ -105,6 +105,28 @@ def _resolve_single_model(
     return configured_model
 
 
+def _resolve_fallback_model(
+    configured_model: str,
+    *,
+    catalog_set: set[str],
+    best_by_family: Mapping[str, tuple[tuple[int, ...], str]],
+) -> str:
+    if not configured_model:
+        return ""
+
+    family, version = parse_model_id(configured_model)
+    best_entry = best_by_family.get(family) if family else None
+    if best_entry is not None:
+        best_version, best_model = best_entry
+        if best_version > version:
+            return best_model
+
+    if configured_model in catalog_set:
+        return configured_model
+
+    return ""
+
+
 def resolve_models(
     config: AppConfig,
     catalogs: Mapping[str, Sequence[str]],
@@ -176,6 +198,27 @@ def resolve_models(
             resolved_default=resolved_default,
         )
 
+        resolved_cheap_fallback = _resolve_fallback_model(
+            cli_cfg.cheap_fallback_model,
+            catalog_set=catalog_set,
+            best_by_family=best_by_family,
+        )
+        resolved_default_fallback = _resolve_fallback_model(
+            cli_cfg.default_fallback_model,
+            catalog_set=catalog_set,
+            best_by_family=best_by_family,
+        )
+        resolved_capable_fallback = _resolve_fallback_model(
+            cli_cfg.capable_fallback_model,
+            catalog_set=catalog_set,
+            best_by_family=best_by_family,
+        )
+        resolved_review_fallback = _resolve_fallback_model(
+            cli_cfg.review_fallback_model,
+            catalog_set=catalog_set,
+            best_by_family=best_by_family,
+        )
+
         for tier_name, old_val, new_val in (
             ("cheap", cli_cfg.cheap_model, resolved_cheap),
             ("default", cli_cfg.default_model, resolved_default),
@@ -185,12 +228,25 @@ def resolve_models(
             if new_val != old_val:
                 updates.append(f"{cli_id}.{tier_name}: {old_val} -> {new_val}")
 
+        for tier_name, old_val, new_val in (
+            ("cheap_fallback", cli_cfg.cheap_fallback_model, resolved_cheap_fallback),
+            ("default_fallback", cli_cfg.default_fallback_model, resolved_default_fallback),
+            ("capable_fallback", cli_cfg.capable_fallback_model, resolved_capable_fallback),
+            ("review_fallback", cli_cfg.review_fallback_model, resolved_review_fallback),
+        ):
+            if new_val and new_val != old_val:
+                updates.append(f"{cli_id}.{tier_name}: {old_val} -> {new_val}")
+
         new_clis[cli_id] = replace(
             cli_cfg,
             cheap_model=resolved_cheap,
             default_model=resolved_default,
             capable_model=resolved_capable,
             review_model=resolved_review,
+            cheap_fallback_model=resolved_cheap_fallback,
+            default_fallback_model=resolved_default_fallback,
+            capable_fallback_model=resolved_capable_fallback,
+            review_fallback_model=resolved_review_fallback,
         )
         resolved_defaults_by_cli[cli_id] = resolved_default
         catalog_index_by_cli[cli_id] = (catalog_set, best_by_family)

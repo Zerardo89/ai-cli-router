@@ -54,6 +54,11 @@ class CliAdapter(ABC):
         _ = model
         return False
 
+    def normalize_effort(self, model: str, effort: str) -> str:
+        """Restituisce l'effort effettivo supportato dal modello indicato."""
+        _ = model
+        return effort
+
     def get_quota_status(self) -> str:
         """Descrizione sintetica dello stato quota per il comando status."""
         if self.is_quota_exhausted():

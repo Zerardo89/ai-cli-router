@@ -51,8 +51,14 @@ richiesta -> analisi -> scelta -> esecuzione -> risposta
    | Claude Code (`claude-code`) | `claude-haiku-5-5` | `sonnet` | `opus` | `opus` |
    | Codex (`codex`) | `gpt-6-luna` | `gpt-6-luna` | `gpt-6-luna` | `gpt-6-luna` |
    | Antigravity (`antigravity`) | `gemini-helium` | `gemini-helium` | `gemini-4-neon` | `gemini-4-neon` |
+   | Antigravity, riserva (`antigravity`) | `claude-sonnet-5-5` | `claude-sonnet-5-5` | `claude-opus-5-5` | `claude-opus-5-5` |
 
 3. **Disponibilità.** Il router salta le CLI disattivate, non installate, incompatibili con il prompt o con quota esaurita. La quota è leggibile localmente solo per Antigravity.
+
+   - Quando la quota Gemini di Antigravity è esaurita, il router usa i modelli Claude inclusi nell'abbonamento Antigravity (quota separata "Claude and GPT models"), prima di passare a Claude Code.
+   - Se è finita anche quella, passa alla CLI successiva.
+   - I modelli di riserva assenti da `agy models` vengono saltati; `xhigh` e `max` diventano `high` sui modelli Claude.
+   - Per disattivare una fascia: `cheap_fallback_model = ""` (o la chiave della fascia) in `[clis.antigravity]` di `~/.ai-router/config.toml`.
 
 4. **Esecuzione.** Lancia la CLI scelta nella cartella del progetto, in sola lettura oppure in scrittura a seconda del compito, e mostra la risposta mentre arriva.
 
@@ -218,7 +224,7 @@ Se vuoi eliminare anche le impostazioni salvate, la cache modelli e i registri, 
 
 1. **claude-code** (`claude`): `claude-haiku-5-5` (cheap, esplicito), `sonnet` (default), `opus` (capable/review).
 2. **codex** (`codex`): `gpt-6-luna` (prompt inviato su `stdin` tramite `-`, sicuro con `codex.CMD`).
-3. **antigravity** (`agy`): `gemini-helium` (cheap/default e classificatore), `gemini-4-neon` (capable/review), fino a 30000 caratteri via `--print=`.
+3. **antigravity** (`agy`): `gemini-helium` (cheap/default e classificatore), `gemini-4-neon` (capable/review), con riserva `claude-sonnet-5-5` / `claude-opus-5-5` quando la quota Gemini è esaurita, fino a 30000 caratteri via `--print=`.
 
 Tutte e tre le CLI supportano `--effort` / `model_reasoning_effort` con valori `low`, `medium`, `high`, `xhigh`, `max` e modalità esplicite di sola lettura o scrittura (nessun flag di bypass permessi).
 
@@ -299,12 +305,14 @@ ai-router models
 ai-router models --json
 ai-router models refresh
 ai-router models set antigravity default gemini-helium
+ai-router models set antigravity capable-fallback claude-opus-5-5
 ai-router models set antigravity classifier gemini-helium
 ai-router models ack <famiglia>
 ```
 
 - Con `[models] auto_update = true` (predefinito), `route`, `run` e `status` consultano la cache `~/.ai-router/models.json` e interrogano il catalogo delle CLI attive e installate che lo supportano (`agy models` per `antigravity`, timeout 20 s) ogni `refresh_hours` ore (predefinito `12`).
 - Se nel catalogo esiste una versione più recente della stessa famiglia, il modello viene aggiornato automaticamente senza cambiare famiglia; se un modello e la sua famiglia spariscono dal catalogo, viene usato il modello risolto della fascia `default` se presente nel catalogo.
+- Anche i modelli di riserva seguono l'aggiornamento alla versione più recente della stessa famiglia (e vengono saltati se assenti dal catalogo); `ai-router models` li mostra nella riga `Riserva:`.
 - Le famiglie nuove (non presenti in `known_families` né confermate) vengono segnalate su `stderr` e nel JSON di `route` (`model_updates` e `new_models`), senza essere adottate automaticamente; usa `ai-router models ack <famiglia>` per non riceverne più la segnalazione.
 - Se la lettura del catalogo fallisce, viene mantenuta la cache precedente senza riprovare per 15 minuti. Con `auto_update = false` non avviene alcuna lettura né sostituzione.
 - `models set` salva la modifica in `~/.ai-router/config.toml` (o nel file passato con `--config`) in modo atomico preservando il resto del file e i fine riga (`CRLF`/`LF`), rifiutando modelli non presenti nel catalogo per le CLI che lo espongono.

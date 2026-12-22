@@ -195,8 +195,18 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     set_parser.add_argument(
         "role",
-        choices=("cheap", "default", "capable", "review", "classifier"),
-        help="Fascia del modello o 'classifier'.",
+        choices=(
+            "cheap",
+            "default",
+            "capable",
+            "review",
+            "cheap-fallback",
+            "default-fallback",
+            "capable-fallback",
+            "review-fallback",
+            "classifier",
+        ),
+        help="Fascia del modello, fascia di riserva ('<fascia>-fallback') o 'classifier'.",
     )
     set_parser.add_argument("model", help="Identificativo del modello da salvare.")
     set_parser.add_argument(
@@ -314,11 +324,19 @@ def _sync_injected_registry_models(
         adapter = registry.get(cli_id)
         if adapter is None or not adapter.supported_models:
             continue
-        resolved_models = (
-            resolved_cfg.cheap_model,
-            resolved_cfg.default_model,
-            resolved_cfg.capable_model,
-            resolved_cfg.review_model,
+        resolved_models = tuple(
+            model
+            for model in (
+                resolved_cfg.cheap_model,
+                resolved_cfg.default_model,
+                resolved_cfg.capable_model,
+                resolved_cfg.review_model,
+                resolved_cfg.cheap_fallback_model,
+                resolved_cfg.default_fallback_model,
+                resolved_cfg.capable_fallback_model,
+                resolved_cfg.review_fallback_model,
+            )
+            if model
         )
         adapter.supported_models = tuple(
             dict.fromkeys([*adapter.supported_models, *resolved_models])
@@ -656,6 +674,14 @@ def _handle_toggle(args: argparse.Namespace, *, enabled: bool) -> int:
     return 0
 
 
+def _format_fallback_entry(configured: str, resolved: str) -> str:
+    if not configured:
+        return "-"
+    if not resolved:
+        return f"{configured} (assente, saltata)"
+    return resolved
+
+
 def _handle_models(args: argparse.Namespace, *, registry: AdapterRegistry | None) -> int:
     effective_config = getattr(args, "sub_config", None) or args.config
     action = getattr(args, "models_action", None)
@@ -746,6 +772,10 @@ def _handle_models(args: argparse.Namespace, *, registry: AdapterRegistry | None
             "default": cli_cfg.default_model,
             "capable": cli_cfg.capable_model,
             "review": cli_cfg.review_model,
+            "cheap_fallback": cli_cfg.cheap_fallback_model,
+            "default_fallback": cli_cfg.default_fallback_model,
+            "capable_fallback": cli_cfg.capable_fallback_model,
+            "review_fallback": cli_cfg.review_fallback_model,
             "classifier": classifier_by_cli.get(cli_id),
             "catalog": list(resolution.catalogs.get(cli_id, ())),
         }
@@ -785,6 +815,35 @@ def _handle_models(args: argparse.Namespace, *, registry: AdapterRegistry | None
             f"- {cli_id}: cheap={info['cheap']} | default={info['default']} "
             f"| capable={info['capable']} | review={info['review']}{cls_part}"
         )
+        raw_cli_cfg = raw_config.clis[cli_id]
+        resolved_cli_cfg = resolved_config.clis[cli_id]
+        raw_fallbacks = (
+            raw_cli_cfg.cheap_fallback_model,
+            raw_cli_cfg.default_fallback_model,
+            raw_cli_cfg.capable_fallback_model,
+            raw_cli_cfg.review_fallback_model,
+        )
+        if any(raw_fallbacks):
+            cheap_fb = _format_fallback_entry(
+                raw_cli_cfg.cheap_fallback_model,
+                resolved_cli_cfg.cheap_fallback_model,
+            )
+            default_fb = _format_fallback_entry(
+                raw_cli_cfg.default_fallback_model,
+                resolved_cli_cfg.default_fallback_model,
+            )
+            capable_fb = _format_fallback_entry(
+                raw_cli_cfg.capable_fallback_model,
+                resolved_cli_cfg.capable_fallback_model,
+            )
+            review_fb = _format_fallback_entry(
+                raw_cli_cfg.review_fallback_model,
+                resolved_cli_cfg.review_fallback_model,
+            )
+            print(
+                f"  Riserva: cheap={cheap_fb} | default={default_fb} "
+                f"| capable={capable_fb} | review={review_fb}"
+            )
         raw_cat = info["catalog"]
         cat_items = raw_cat if isinstance(raw_cat, list) else []
         cat_txt = ", ".join(str(item) for item in cat_items) if cat_items else "non disponibile"

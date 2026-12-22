@@ -19,6 +19,7 @@ from ai_router.config import (
     set_cli_enabled,
 )
 from ai_router.log import sanitize_text
+from ai_router.model_ids import parse_model_id
 from ai_router.process import (
     INTERRUPT_EXIT_CODE,
     Invocation,
@@ -345,6 +346,79 @@ def _probe_and_maybe_login(
     )
 
 
+def _configured_fallback_models(cli_cfg: CliConfig) -> tuple[str, ...]:
+    raw_models = (
+        cli_cfg.cheap_fallback_model,
+        cli_cfg.default_fallback_model,
+        cli_cfg.capable_fallback_model,
+        cli_cfg.review_fallback_model,
+    )
+    return tuple(dict.fromkeys(model.strip() for model in raw_models if model.strip()))
+
+
+def _format_fallback_summary_line(
+    item: CliInspection,
+    fallbacks: Sequence[str],
+) -> str:
+    try:
+        raw_catalog = item.adapter.list_models()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        raw_catalog = None
+
+    if raw_catalog is None:
+        return (
+            f"- Riserva {item.display_name}: catalogo non leggibile, "
+            "la riserva sarà verificata al primo uso"
+        )
+
+    cleaned_catalog = tuple(
+        dict.fromkeys(model.strip() for model in raw_catalog if model.strip())
+    )
+    catalog_set = set(cleaned_catalog)
+    best_by_family: dict[str, tuple[tuple[int, ...], str]] = {}
+    for model_id in cleaned_catalog:
+        family, version = parse_model_id(model_id)
+        if not family:
+            continue
+        prev = best_by_family.get(family)
+        if prev is None or version > prev[0]:
+            best_by_family[family] = (version, model_id)
+
+    available_models: list[str] = []
+    skipped_models: list[str] = []
+    for model_id in fallbacks:
+        family, version = parse_model_id(model_id)
+        best_entry = best_by_family.get(family) if family else None
+        if best_entry is not None:
+            best_version, best_model = best_entry
+            chosen = (
+                best_model
+                if (best_version > version or model_id not in catalog_set)
+                else model_id
+            )
+            available_models.append(chosen)
+        elif model_id in catalog_set:
+            available_models.append(model_id)
+        else:
+            skipped_models.append(model_id)
+
+    unique_available = tuple(dict.fromkeys(available_models))
+    unique_skipped = tuple(dict.fromkeys(skipped_models))
+    if not unique_available:
+        return (
+            f"- Riserva {item.display_name}: "
+            "nessun modello di riserva nel catalogo, verrà saltata"
+        )
+
+    line = (
+        f"- Riserva {item.display_name} (quota Gemini esaurita): "
+        f"disponibili {', '.join(unique_available)}"
+    )
+    if unique_skipped:
+        line += f"; saltati (assenti dal catalogo): {', '.join(unique_skipped)}"
+    return line
+
+
 def _print_summary(
     inspections: Sequence[CliInspection],
     desired: Mapping[str, bool],
@@ -393,6 +467,14 @@ def _print_summary(
         else "nessuna"
     )
     _write_line(output_stream, f"- Non collegate: {disc_txt}")
+
+    for inspection in inspections:
+        if not desired.get(inspection.cli_id, False) or not inspection.installed:
+            continue
+        fallbacks = _configured_fallback_models(inspection.config)
+        if not fallbacks:
+            continue
+        _write_line(output_stream, _format_fallback_summary_line(inspection, fallbacks))
 
     if any(item.status == "failed" for item in outcomes):
         _write_line(

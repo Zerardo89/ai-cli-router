@@ -197,6 +197,12 @@ class AntigravityAdapter(CliAdapter):
         parts = [f"{bucket_id}={round(fraction * 100)}%" for bucket_id, fraction in buckets.items()]
         return ", ".join(parts)
 
+    def normalize_effort(self, model: str, effort: str) -> str:
+        """Limita `xhigh` e `max` a `high` per i modelli `claude-*` di Antigravity."""
+        if model.strip().lower().startswith("claude-") and effort in ("xhigh", "max"):
+            return "high"
+        return effort
+
     def build_command(
         self,
         prompt: str,
@@ -213,6 +219,7 @@ class AntigravityAdapter(CliAdapter):
         if not model.strip():
             raise ValueError("Il modello non può essere vuoto.")
 
+        effort = self.normalize_effort(model, effort)
         argv = [self.executable, f"--print={prompt}", "--model", model]
         if effort in self.supported_efforts:
             argv.extend(["--effort", effort])

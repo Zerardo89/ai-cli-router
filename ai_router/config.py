@@ -102,6 +102,10 @@ class CliConfig:
     effort_supported: bool = True
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     min_quota_fraction: float = 0.02
+    cheap_fallback_model: str = ""
+    default_fallback_model: str = ""
+    capable_fallback_model: str = ""
+    review_fallback_model: str = ""
 
 
 @dataclass(frozen=True)
@@ -270,6 +274,10 @@ def _parse_cli_section(cli_id: str, raw: Mapping[str, Any]) -> CliConfig:
     cheap_model = _expect_str(raw, "cheap_model", default_model)
     capable_model = _expect_str(raw, "capable_model", default_model)
     review_model = _expect_str(raw, "review_model", default_model)
+    cheap_fallback_model = _expect_str(raw, "cheap_fallback_model", "")
+    default_fallback_model = _expect_str(raw, "default_fallback_model", "")
+    capable_fallback_model = _expect_str(raw, "capable_fallback_model", "")
+    review_fallback_model = _expect_str(raw, "review_fallback_model", "")
     enabled = _expect_bool(raw, "enabled", True)
     effort_supported = _expect_bool(raw, "effort_supported", True)
     timeout_seconds = _expect_int(raw, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
@@ -291,6 +299,10 @@ def _parse_cli_section(cli_id: str, raw: Mapping[str, Any]) -> CliConfig:
         effort_supported=effort_supported,
         timeout_seconds=timeout_seconds,
         min_quota_fraction=min_quota_fraction,
+        cheap_fallback_model=cheap_fallback_model,
+        default_fallback_model=default_fallback_model,
+        capable_fallback_model=capable_fallback_model,
+        review_fallback_model=review_fallback_model,
     )
 
 
@@ -506,6 +518,10 @@ _CLI_MODEL_TIERS: dict[str, str] = {
     "default": "default_model",
     "capable": "capable_model",
     "review": "review_model",
+    "cheap-fallback": "cheap_fallback_model",
+    "default-fallback": "default_fallback_model",
+    "capable-fallback": "capable_fallback_model",
+    "review-fallback": "review_fallback_model",
 }
 
 

@@ -291,3 +291,22 @@ def test_antigravity_list_models_returns_none_on_error_nonzero_or_empty(
 
     assert ClaudeCodeAdapter().list_models() is None
     assert CodexAdapter().list_models() is None
+
+
+def test_normalize_effort_caps_claude_models_on_antigravity() -> None:
+    agy = AntigravityAdapter()
+    assert agy.normalize_effort("claude-opus-5-5", "xhigh") == "high"
+    assert agy.normalize_effort("claude-sonnet-5-5", "max") == "high"
+    assert agy.normalize_effort("claude-sonnet-5-5", "medium") == "medium"
+    assert agy.normalize_effort("gemini-4-neon", "xhigh") == "xhigh"
+
+    inv = agy.build_command("Analizza", "claude-opus-5-5", "xhigh", ".", read_only=True)
+    effort_idx = inv.argv.index("--effort")
+    assert inv.argv[effort_idx + 1] == "high"
+
+    claude = ClaudeCodeAdapter()
+    codex = CodexAdapter()
+    assert claude.normalize_effort("claude-opus-5-5", "xhigh") == "xhigh"
+    assert claude.normalize_effort("claude-sonnet-5-5", "max") == "max"
+    assert codex.normalize_effort("gpt-6-luna", "xhigh") == "xhigh"
+    assert codex.normalize_effort("gpt-6-luna", "max") == "max"

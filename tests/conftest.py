@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
 import pytest
@@ -22,6 +22,7 @@ class FakeAdapter(CliAdapter):
         *,
         available: bool = True,
         quota_exhausted: bool = False,
+        exhausted_models: Collection[str] = (),
         version: str | None = "2.0.0-test",
         supported_models: Sequence[str] = (),
         supported_efforts: Sequence[str] = ALLOWED_EFFORTS,
@@ -31,6 +32,7 @@ class FakeAdapter(CliAdapter):
         self.id = cli_id
         self._available = available
         self._quota_exhausted = quota_exhausted
+        self._exhausted_models = frozenset(exhausted_models)
         self._version = version
         self._extra_env = dict(extra_env or {})
         self._max_prompt_chars = max_prompt_chars
@@ -49,8 +51,7 @@ class FakeAdapter(CliAdapter):
         return None
 
     def is_quota_exhausted(self, model: str | None = None) -> bool:
-        _ = model
-        return self._quota_exhausted
+        return self._quota_exhausted or (model is not None and model in self._exhausted_models)
 
     def get_version(self) -> str | None:
         return self._version if self._available else None
@@ -86,6 +87,7 @@ class CatalogFakeAdapter(FakeAdapter):
         catalog_fn: Callable[[], tuple[str, ...] | None] | None = None,
         available: bool = True,
         quota_exhausted: bool = False,
+        exhausted_models: Collection[str] = (),
         version: str | None = "2.0.0-test",
         supported_models: Sequence[str] = (),
         supported_efforts: Sequence[str] = ALLOWED_EFFORTS,
@@ -99,6 +101,7 @@ class CatalogFakeAdapter(FakeAdapter):
             cli_id,
             available=available,
             quota_exhausted=quota_exhausted,
+            exhausted_models=exhausted_models,
             version=version,
             supported_models=supported_models,
             supported_efforts=supported_efforts,

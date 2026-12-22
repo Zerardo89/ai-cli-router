@@ -140,6 +140,15 @@ def test_readmes_model_tables_contain_default_config_models() -> None:
     for cli_cfg in data["clis"].values():
         for key in ("cheap_model", "default_model", "capable_model", "review_model"):
             expected_models.add(cli_cfg[key])
+        for key in (
+            "cheap_fallback_model",
+            "default_fallback_model",
+            "capable_fallback_model",
+            "review_fallback_model",
+        ):
+            fallback_model = cli_cfg.get(key)
+            if isinstance(fallback_model, str) and fallback_model.strip():
+                expected_models.add(fallback_model.strip())
     for provider in data["classifier"]["providers"]:
         expected_models.add(provider["model"])
 

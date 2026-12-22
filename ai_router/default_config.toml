@@ -389,6 +389,11 @@ cheap_model = "gemini-helium"
 default_model = "gemini-helium"
 capable_model = "gemini-4-neon"
 review_model = "gemini-4-neon"
+# Modelli di riserva usati quando la quota Gemini è esaurita; "" disattiva la fascia.
+cheap_fallback_model = "claude-sonnet-5-5"
+default_fallback_model = "claude-sonnet-5-5"
+capable_fallback_model = "claude-opus-5-5"
+review_fallback_model = "claude-opus-5-5"
 effort_supported = true
 timeout_seconds = 3600
 min_quota_fraction = 0.02

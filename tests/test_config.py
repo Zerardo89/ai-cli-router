@@ -12,6 +12,7 @@ from ai_router.config import (
     get_user_config_path,
     load_config,
     set_cli_enabled,
+    set_cli_model,
 )
 
 
@@ -183,3 +184,89 @@ def test_models_section_is_reserved_and_not_parsed_as_cli(tmp_path: Path) -> Non
     assert "models" not in cfg.clis
     assert cfg.models.auto_update is False
     assert cfg.models.refresh_hours == 6
+
+
+def test_default_fallback_models_only_on_antigravity() -> None:
+    cfg = load_config()
+    ag = cfg.clis["antigravity"]
+    assert ag.cheap_fallback_model == "claude-sonnet-5-5"
+    assert ag.default_fallback_model == "claude-sonnet-5-5"
+    assert ag.capable_fallback_model == "claude-opus-5-5"
+    assert ag.review_fallback_model == "claude-opus-5-5"
+
+    for cli_id in ("claude-code", "codex"):
+        cli = cfg.clis[cli_id]
+        assert cli.cheap_fallback_model == ""
+        assert cli.default_fallback_model == ""
+        assert cli.capable_fallback_model == ""
+        assert cli.review_fallback_model == ""
+
+
+def test_user_config_without_fallback_keys_inherits_defaults(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "user_no_fallback.toml"
+    cfg_file.write_text(
+        '[clis.antigravity]\ncheap_model = "gemini-helium"\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_file)
+    ag = cfg.clis["antigravity"]
+    assert ag.cheap_fallback_model == "claude-sonnet-5-5"
+    assert ag.default_fallback_model == "claude-sonnet-5-5"
+    assert ag.capable_fallback_model == "claude-opus-5-5"
+    assert ag.review_fallback_model == "claude-opus-5-5"
+
+
+def test_user_config_empty_fallback_disables_tier(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "disable_fallback.toml"
+    cfg_file.write_text(
+        '[clis.antigravity]\ncheap_fallback_model = ""\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_file)
+    ag = cfg.clis["antigravity"]
+    assert ag.cheap_fallback_model == ""
+    assert ag.default_fallback_model == "claude-sonnet-5-5"
+    assert ag.capable_fallback_model == "claude-opus-5-5"
+    assert ag.review_fallback_model == "claude-opus-5-5"
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "cheap_fallback_model",
+        "default_fallback_model",
+        "capable_fallback_model",
+        "review_fallback_model",
+    ],
+)
+def test_non_string_fallback_model_raises(tmp_path: Path, field_name: str) -> None:
+    cfg_file = tmp_path / "bad_fallback.toml"
+    cfg_file.write_text(
+        f"[clis.antigravity]\n{field_name} = 123\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match=field_name):
+        load_config(cfg_file)
+
+
+def test_set_cli_model_fallback_preserves_rest_of_file(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "config.toml"
+    original = (
+        "# commento iniziale\n"
+        "[general]\n"
+        'log_path = "logs/custom.jsonl"\n'
+        "\n"
+        "[clis.antigravity]\n"
+        "enabled = true\n"
+        'cheap_model = "gemini-helium"\n'
+        'cheap_fallback_model = "claude-sonnet-5-5" # riserva\n'
+    )
+    cfg_file.write_text(original, encoding="utf-8")
+
+    set_cli_model(cfg_file, "antigravity", "cheap-fallback", "x")
+    expected = original.replace(
+        'cheap_fallback_model = "claude-sonnet-5-5" # riserva',
+        'cheap_fallback_model = "x" # riserva',
+    )
+    assert cfg_file.read_text(encoding="utf-8") == expected
+    assert load_config(cfg_file).clis["antigravity"].cheap_fallback_model == "x"

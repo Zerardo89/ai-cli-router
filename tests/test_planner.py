@@ -1358,6 +1358,93 @@ def test_brief_second_round_includes_answers_in_prompt(
     assert "Nessuna domanda di chiarimento necessaria." in capsys.readouterr().out
 
 
+def test_brief_and_plan_use_reserve_when_primary_quota_exhausted(
+    temp_config_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry = make_fake_registry()
+    registry.register(
+        FakeAdapter(
+            "antigravity",
+            exhausted_models=("gemini-4-neon",),
+            supported_models=(
+                "gemini-helium",
+                "gemini-4-neon",
+                "claude-sonnet-5-5",
+                "claude-opus-5-5",
+            ),
+        )
+    )
+    seen_brief_argvs: list[list[str]] = []
+
+    def brief_runner(invocation: Invocation, **_kwargs: object) -> ProcessResult:
+        seen_brief_argvs.append(list(invocation.argv))
+        return _make_ok_result(json.dumps(_valid_brief_dict(), ensure_ascii=False))
+
+    rc = cli.main(
+        [
+            "brief",
+            "Contapassi giornaliero",
+            "--json",
+            "--no-log",
+            "--config",
+            str(temp_config_path),
+        ],
+        registry=registry,
+        runner=brief_runner,
+    )
+    assert rc == 0
+    assert seen_brief_argvs == [
+        [
+            "antigravity",
+            "--model",
+            "claude-opus-5-5",
+            "--mode",
+            "plan",
+            "--effort",
+            "medium",
+        ]
+    ]
+    captured = capsys.readouterr()
+    expected_note = "riserva=claude-opus-5-5 (quota gemini-4-neon esaurita)"
+    assert "[ai-router] Tentativo: cli=antigravity | modello=claude-opus-5-5" in captured.err
+    assert expected_note in captured.err
+    payload = json.loads(captured.out)
+    assert payload["cli"] == "antigravity"
+    assert payload["model"] == "claude-opus-5-5"
+    assert payload["effort"] == "medium"
+
+    seen_plan_argvs: list[list[str]] = []
+
+    def plan_runner(invocation: Invocation, **_kwargs: object) -> ProcessResult:
+        seen_plan_argvs.append(list(invocation.argv))
+        return _make_ok_result(json.dumps(_valid_plan_dict(), ensure_ascii=False))
+
+    plan_result = run_plan(
+        "Contapassi giornaliero",
+        config=load_config(temp_config_path),
+        registry=registry,
+        runner=plan_runner,
+        no_log=True,
+    )
+    assert seen_plan_argvs == [
+        [
+            "antigravity",
+            "--model",
+            "claude-opus-5-5",
+            "--mode",
+            "plan",
+            "--effort",
+            "high",
+        ]
+    ]
+    assert plan_result.route.cli == "antigravity"
+    assert plan_result.route.model == "claude-opus-5-5"
+    assert plan_result.route.effort == "high"
+    assert plan_result.route.fallback_used is True
+    assert expected_note in plan_result.route.motivo
+
+
 # ---------------------------------------------------------------------------
 # Test dal vivo (@pytest.mark.live)
 # ---------------------------------------------------------------------------

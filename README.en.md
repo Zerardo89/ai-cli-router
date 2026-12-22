@@ -53,8 +53,14 @@ request -> analysis -> choice -> execution -> response
    | Claude Code (`claude-code`) | `claude-haiku-5-5` | `sonnet` | `opus` | `opus` |
    | Codex (`codex`) | `gpt-6-luna` | `gpt-6-luna` | `gpt-6-luna` | `gpt-6-luna` |
    | Antigravity (`antigravity`) | `gemini-helium` | `gemini-helium` | `gemini-4-neon` | `gemini-4-neon` |
+   | Antigravity, fallback (`antigravity`) | `claude-sonnet-5-5` | `claude-sonnet-5-5` | `claude-opus-5-5` | `claude-opus-5-5` |
 
 3. **Availability.** The router skips CLIs that are disabled, not installed, unable to handle the prompt, or out of quota. Quota can currently be read locally only for Antigravity.
+
+   - When Antigravity's Gemini quota is exhausted, the router uses the Claude models included in the Antigravity subscription (separate "Claude and GPT models" quota), before falling back to Claude Code.
+   - If that quota is exhausted too, it moves on to the next CLI.
+   - Fallback models missing from `agy models` are skipped; `xhigh` and `max` become `high` on Claude models.
+   - To disable a tier: `cheap_fallback_model = ""` (or the key for that tier) under `[clis.antigravity]` in `~/.ai-router/config.toml`.
 
 4. **Execution.** It runs the chosen CLI inside the project folder, in read-only or write mode depending on the task, and streams the response as it arrives.
 
@@ -227,7 +233,7 @@ Configuration is looked up in this order:
 
 The current working directory is never searched, to avoid untrusted local configs. Your user file is merged per section and field with the package defaults, so it only needs to contain overrides.
 
-Main sections: `[general]`, `[classifier]`, `[routing]`, `[models]`, `[planning]`, and `[clis.<name>]`. You can inspect and manage models with `ai-router models`, `ai-router models refresh`, `ai-router models set <cli> <role> <model>`, and `ai-router models ack <family>`. See the [Italian README](README.md#configurazione) for every key and default value.
+Main sections: `[general]`, `[classifier]`, `[routing]`, `[models]`, `[planning]`, and `[clis.<name>]`. You can inspect and manage models with `ai-router models`, `ai-router models refresh`, `ai-router models set <cli> <role> <model>` (for example `ai-router models set antigravity capable-fallback claude-opus-5-5`), and `ai-router models ack <family>`. Fallback models also follow automatic updates to the latest version in the same family and appear on the `Riserva:` line in `ai-router models`. See the [Italian README](README.md#configurazione) for every key and default value.
 
 ## Decision log
 

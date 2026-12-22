@@ -9,11 +9,12 @@ from pathlib import Path
 import pytest
 
 from ai_router import cli
-from ai_router.config import get_user_config_path, get_user_data_dir
+from ai_router.config import get_user_config_path, get_user_data_dir, load_config
 from ai_router.log import log_decision, sanitize_text
 from ai_router.process import Invocation, ProcessResult
+from ai_router.registry import AdapterRegistry
 from ai_router.router import Route
-from tests.conftest import make_fake_registry
+from tests.conftest import CatalogFakeAdapter, FakeAdapter, make_fake_registry
 
 
 def test_cli_disable_without_config_uses_user_home_and_routes_safely(
@@ -503,3 +504,235 @@ def test_log_redacts_password_e_apostrophe_without_false_positive() -> None:
     assert "abc" not in sanitize_text("password è abc")
     assert "abc" not in sanitize_text("password is abc")
     assert sanitize_text("password isolation") == "password isolation"
+
+
+def test_run_with_reserve_logs_motivo_and_shows_attempt_line(
+    temp_config_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry = make_fake_registry()
+    registry.register(
+        FakeAdapter(
+            "antigravity",
+            exhausted_models=("gemini-helium",),
+            supported_models=(
+                "gemini-helium",
+                "gemini-4-neon",
+                "claude-sonnet-5-5",
+                "claude-opus-5-5",
+            ),
+        )
+    )
+    seen_invocations: list[list[str]] = []
+
+    def fake_runner(invocation: Invocation, **_kwargs: object) -> ProcessResult:
+        seen_invocations.append(list(invocation.argv))
+        return ProcessResult(
+            returncode=0,
+            started=True,
+            timed_out=False,
+            stdout_tail="OK\n",
+            stderr_tail="",
+        )
+
+    rc = cli.main(
+        ["run", "--rules", "Implementa parser", "--config", str(temp_config_path)],
+        registry=registry,
+        runner=fake_runner,
+    )
+    assert rc == 0
+    assert seen_invocations == [
+        [
+            "antigravity",
+            "--model",
+            "claude-sonnet-5-5",
+            "--mode",
+            "write",
+            "--effort",
+            "medium",
+        ]
+    ]
+
+    err = capsys.readouterr().err
+    expected_note = "riserva=claude-sonnet-5-5 (quota gemini-helium esaurita)"
+    assert "[ai-router] Tentativo: cli=antigravity | modello=claude-sonnet-5-5" in err
+    assert expected_note in err
+
+    log_file = get_user_data_dir() / "logs" / "decisions.jsonl"
+    lines = log_file.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["cli"] == "antigravity"
+    assert record["model"] == "claude-sonnet-5-5"
+    assert record["fallback_used"] is True
+    assert expected_note in record["motivo"]
+
+
+def _make_models_catalog_registry(
+    antigravity_catalog: tuple[str, ...] | None,
+) -> AdapterRegistry:
+    registry = AdapterRegistry()
+    registry.register(
+        FakeAdapter(
+            "claude-code",
+            supported_models=("claude-haiku-5-5", "sonnet", "opus"),
+        )
+    )
+    registry.register(
+        FakeAdapter(
+            "codex",
+            supported_models=("gpt-6-luna",),
+        )
+    )
+    registry.register(
+        CatalogFakeAdapter(
+            "antigravity",
+            catalog=antigravity_catalog,
+            supported_models=("gemini-helium", "gemini-4-neon"),
+        )
+    )
+    return registry
+
+
+def test_models_set_fallback_writes_key_and_preserves_file(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg_path = tmp_path / "config.toml"
+    original_text = (
+        "# commento iniziale\n"
+        "[clis.antigravity]\n"
+        'default_model = "gemini-helium"\n'
+        'capable_fallback_model = "claude-sonnet-5-5"  # nota\n'
+        'cheap_fallback_model = ""\n'
+        "\n"
+        "[clis.claude-code]\n"
+        "enabled = true\n"
+    )
+    cfg_path.write_bytes(original_text.encode("utf-8"))
+
+    registry = _make_models_catalog_registry(
+        ("gemini-helium", "gemini-4-neon", "claude-sonnet-5-5", "claude-opus-5-5")
+    )
+
+    rc = cli.main(
+        [
+            "models",
+            "set",
+            "antigravity",
+            "capable-fallback",
+            "claude-opus-5-5",
+            "--config",
+            str(cfg_path),
+        ],
+        registry=registry,
+    )
+    assert rc == 0
+    expected_text = original_text.replace(
+        'capable_fallback_model = "claude-sonnet-5-5"  # nota',
+        'capable_fallback_model = "claude-opus-5-5"  # nota',
+    )
+    assert cfg_path.read_bytes() == expected_text.encode("utf-8")
+    loaded = load_config(cfg_path)
+    assert loaded.clis["antigravity"].capable_fallback_model == "claude-opus-5-5"
+    assert loaded.clis["antigravity"].cheap_fallback_model == ""
+    capsys.readouterr()
+
+    rc_bad = cli.main(
+        [
+            "models",
+            "set",
+            "antigravity",
+            "capable-fallback",
+            "modello-assente",
+            "--config",
+            str(cfg_path),
+        ],
+        registry=registry,
+    )
+    assert rc_bad == 1
+    assert "non presente nel catalogo" in capsys.readouterr().err
+
+
+def test_models_json_includes_resolved_fallback_fields(
+    temp_config_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry = _make_models_catalog_registry(
+        ("gemini-helium", "gemini-4-neon", "claude-sonnet-5-5", "claude-opus-5-5")
+    )
+    rc = cli.main(
+        ["models", "--json", "--config", str(temp_config_path)],
+        registry=registry,
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    agy = payload["clis"]["antigravity"]
+    assert agy["cheap_fallback"] == "claude-sonnet-5-5"
+    assert agy["default_fallback"] == "claude-sonnet-5-5"
+    assert agy["capable_fallback"] == "claude-opus-5-5"
+    assert agy["review_fallback"] == "claude-opus-5-5"
+
+    claude = payload["clis"]["claude-code"]
+    assert claude["cheap_fallback"] == ""
+    assert claude["default_fallback"] == ""
+    assert claude["capable_fallback"] == ""
+    assert claude["review_fallback"] == ""
+
+
+def test_models_text_shows_reserve_line_only_when_configured(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        '[clis.antigravity]\ncheap_fallback_model = ""\n',
+        encoding="utf-8",
+    )
+
+    registry_full = _make_models_catalog_registry(
+        ("gemini-helium", "gemini-4-neon", "claude-sonnet-5-5", "claude-opus-5-5")
+    )
+    rc_full = cli.main(
+        ["models", "--config", str(cfg_path)],
+        registry=registry_full,
+    )
+    assert rc_full == 0
+    out_full = capsys.readouterr().out
+    lines_full = out_full.splitlines()
+    expected_agy_reserve = (
+        "  Riserva: cheap=- | default=claude-sonnet-5-5 "
+        "| capable=claude-opus-5-5 | review=claude-opus-5-5"
+    )
+    assert expected_agy_reserve in lines_full
+
+    agy_idx = next(i for i, line in enumerate(lines_full) if line.startswith("- antigravity:"))
+    assert lines_full[agy_idx + 1] == expected_agy_reserve
+    assert lines_full[agy_idx + 2].startswith("  Catalogo:")
+
+    claude_idx = next(i for i, line in enumerate(lines_full) if line.startswith("- claude-code:"))
+    assert lines_full[claude_idx + 1].startswith("  Catalogo:")
+    assert sum(1 for line in lines_full if line.startswith("  Riserva:")) == 1
+
+
+def test_models_text_shows_missing_skipped_reserve_without_claude_catalog(
+    temp_config_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry_no_claude = _make_models_catalog_registry(
+        ("gemini-helium", "gemini-4-neon")
+    )
+    rc = cli.main(
+        ["models", "--config", str(temp_config_path)],
+        registry=registry_no_claude,
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    expected_line = (
+        "  Riserva: cheap=claude-sonnet-5-5 (assente, saltata) "
+        "| default=claude-sonnet-5-5 (assente, saltata) "
+        "| capable=claude-opus-5-5 (assente, saltata) "
+        "| review=claude-opus-5-5 (assente, saltata)"
+    )
+    assert expected_line in out.splitlines()
+    assert sum(1 for line in out.splitlines() if line.startswith("  Riserva:")) == 1

@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -27,7 +27,7 @@ from ai_router.setup_wizard import (
     run_login_process,
     run_setup,
 )
-from tests.conftest import FakeAdapter, make_fake_registry
+from tests.conftest import CatalogFakeAdapter, FakeAdapter, make_fake_registry
 
 
 class FakeTTY(io.StringIO):
@@ -55,8 +55,8 @@ class InterruptingTTY(FakeTTY):
         raise self._exc
 
 
-class SetupFakeAdapter(FakeAdapter):
-    """Adattatore fittizio con metadati setup che vieta letture di catalogo o quota."""
+class SetupFakeAdapter(CatalogFakeAdapter):
+    """Adattatore fittizio con metadati setup che vieta letture di quota."""
 
     def __init__(
         self,
@@ -70,12 +70,16 @@ class SetupFakeAdapter(FakeAdapter):
         version: str | None = "1.2.3",
         supported_models: Sequence[str] = (),
         extra_env: dict[str, str] | None = None,
+        catalog: Sequence[str] | None = None,
+        catalog_fn: Callable[[], tuple[str, ...] | None] | None = None,
     ) -> None:
         self.display_name = display_name
         self.login_args = login_args
         self.install_url = install_url
         super().__init__(
             cli_id,
+            catalog=catalog,
+            catalog_fn=catalog_fn,
             available=available,
             version=version,
             supported_models=supported_models,
@@ -85,9 +89,6 @@ class SetupFakeAdapter(FakeAdapter):
         if executable is not None:
             self.executable = executable
 
-    def list_models(self) -> tuple[str, ...] | None:
-        raise AssertionError("setup non deve mai leggere il catalogo modelli")
-
     def is_quota_exhausted(self, model: str | None = None) -> bool:
         _ = model
         raise AssertionError("setup non deve mai leggere la quota")
@@ -96,10 +97,16 @@ class SetupFakeAdapter(FakeAdapter):
         raise AssertionError("setup non deve mai leggere lo stato quota")
 
 
+def _forbid_catalog_read() -> tuple[str, ...] | None:
+    raise AssertionError("setup non deve leggere il catalogo per CLI senza riserve")
+
+
 def _make_setup_registry(
     *,
     available: dict[str, bool] | None = None,
     login_args_override: dict[str, tuple[str, ...]] | None = None,
+    antigravity_catalog: Sequence[str] | None = None,
+    antigravity_catalog_fn: Callable[[], tuple[str, ...] | None] | None = None,
 ) -> AdapterRegistry:
     avail = available or {}
     login_map = login_args_override or {}
@@ -114,6 +121,7 @@ def _make_setup_registry(
             available=avail.get("claude-code", True),
             version="2.1.300",
             supported_models=("claude-haiku-5-5", "sonnet", "opus"),
+            catalog_fn=_forbid_catalog_read,
         )
     )
     registry.register(
@@ -126,6 +134,7 @@ def _make_setup_registry(
             available=avail.get("codex", True),
             version="0.162.1",
             supported_models=("gpt-6-luna",),
+            catalog_fn=_forbid_catalog_read,
         )
     )
     registry.register(
@@ -139,6 +148,8 @@ def _make_setup_registry(
             version="1.5.30",
             supported_models=("gemini-helium", "gemini-4-neon"),
             extra_env={"AGY_CLI_DISABLE_AUTO_UPDATE": "true"},
+            catalog=antigravity_catalog,
+            catalog_fn=antigravity_catalog_fn,
         )
     )
     return registry
@@ -959,3 +970,211 @@ def test_setup_via_cli_main_reads_monkeypatched_stdin(
     rc = cli.main(["setup", "--skip-test"], registry=registry)
     assert rc == 0
     assert "Claude Code (claude-code): non verificata" in capsys.readouterr().out
+
+
+def test_setup_summary_shows_antigravity_fallbacks_and_never_probes_claude() -> None:
+    registry = _make_setup_registry(
+        antigravity_catalog=(
+            "gemini-helium",
+            "gemini-4-neon",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+        )
+    )
+    seen_invocations: list[Invocation] = []
+
+    def fake_runner(invocation: Invocation, **_kwargs: object) -> ProcessResult:
+        seen_invocations.append(invocation)
+        return _ok_result("OK")
+
+    out = io.StringIO()
+    err = io.StringIO()
+    rc = run_setup(
+        clis="antigravity",
+        registry=registry,
+        runner=fake_runner,
+        input_stream=io.StringIO(""),
+        output_stream=out,
+        error_stream=err,
+    )
+
+    assert rc == 0
+    assert err.getvalue() == ""
+    text = out.getvalue()
+    assert (
+        "- Riserva Antigravity (quota Gemini esaurita): "
+        "disponibili claude-sonnet-5-5, claude-opus-5-5"
+    ) in text
+    assert "saltati" not in text
+    assert len(seen_invocations) == 1
+    assert "gemini-helium" in seen_invocations[0].argv
+    assert not any("claude-" in arg for inv in seen_invocations for arg in inv.argv)
+
+    agy_adapter = registry.get("antigravity")
+    claude_adapter = registry.get("claude-code")
+    assert isinstance(agy_adapter, CatalogFakeAdapter)
+    assert isinstance(claude_adapter, CatalogFakeAdapter)
+    assert agy_adapter.list_models_calls == 1
+    assert claude_adapter.list_models_calls == 0
+
+
+def test_setup_summary_shows_partial_fallback_and_same_family_match() -> None:
+    registry = _make_setup_registry(
+        antigravity_catalog=(
+            "gemini-helium",
+            "gemini-4-neon",
+            "claude-sonnet-5-6",
+        )
+    )
+    out = io.StringIO()
+    err = io.StringIO()
+    rc = run_setup(
+        clis="antigravity",
+        skip_test=True,
+        registry=registry,
+        input_stream=io.StringIO(""),
+        output_stream=out,
+        error_stream=err,
+    )
+
+    assert rc == 0
+    assert (
+        "- Riserva Antigravity (quota Gemini esaurita): "
+        "disponibili claude-sonnet-5-6; "
+        "saltati (assenti dal catalogo): claude-opus-5-5"
+    ) in out.getvalue()
+
+
+def test_setup_summary_shows_fallback_skipped_when_absent_from_catalog() -> None:
+    registry = _make_setup_registry(
+        antigravity_catalog=("gemini-helium", "gemini-4-neon")
+    )
+    out = io.StringIO()
+    err = io.StringIO()
+    rc = run_setup(
+        clis="antigravity",
+        skip_test=True,
+        registry=registry,
+        input_stream=io.StringIO(""),
+        output_stream=out,
+        error_stream=err,
+    )
+
+    assert rc == 0
+    assert (
+        "- Riserva Antigravity: nessun modello di riserva nel catalogo, verrà saltata"
+    ) in out.getvalue()
+
+
+def test_setup_summary_handles_unreadable_and_failing_catalog() -> None:
+    registry_none = _make_setup_registry(antigravity_catalog=None)
+    out_none = io.StringIO()
+    err_none = io.StringIO()
+    rc_none = run_setup(
+        clis="antigravity",
+        skip_test=True,
+        registry=registry_none,
+        input_stream=io.StringIO(""),
+        output_stream=out_none,
+        error_stream=err_none,
+    )
+
+    assert rc_none == 0
+    assert err_none.getvalue() == ""
+    assert (
+        "- Riserva Antigravity: catalogo non leggibile, "
+        "la riserva sarà verificata al primo uso"
+    ) in out_none.getvalue()
+
+    def failing_catalog() -> tuple[str, ...] | None:
+        raise RuntimeError("agy models fallito")
+
+    registry_err = _make_setup_registry(antigravity_catalog_fn=failing_catalog)
+    out_err = io.StringIO()
+    err_err = io.StringIO()
+    rc_err = run_setup(
+        clis="antigravity",
+        skip_test=True,
+        registry=registry_err,
+        input_stream=io.StringIO(""),
+        output_stream=out_err,
+        error_stream=err_err,
+    )
+
+    assert rc_err == 0
+    assert err_err.getvalue() == ""
+    assert (
+        "- Riserva Antigravity: catalogo non leggibile, "
+        "la riserva sarà verificata al primo uso"
+    ) in out_err.getvalue()
+
+
+def test_setup_summary_skip_test_keeps_fallback_line_and_skips_when_not_configured(
+    tmp_path: Path,
+) -> None:
+    registry = _make_setup_registry(
+        antigravity_catalog=(
+            "gemini-helium",
+            "gemini-4-neon",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+        )
+    )
+    runner_called = False
+
+    def fake_runner(_invocation: Invocation, **_kwargs: object) -> ProcessResult:
+        nonlocal runner_called
+        runner_called = True
+        return _ok_result("OK")
+
+    out = io.StringIO()
+    err = io.StringIO()
+    rc = run_setup(
+        clis="antigravity",
+        skip_test=True,
+        registry=registry,
+        runner=fake_runner,
+        input_stream=io.StringIO(""),
+        output_stream=out,
+        error_stream=err,
+    )
+
+    assert rc == 0
+    assert runner_called is False
+    assert (
+        "- Riserva Antigravity (quota Gemini esaurita): "
+        "disponibili claude-sonnet-5-5, claude-opus-5-5"
+    ) in out.getvalue()
+
+    cfg_no_fallback = tmp_path / "no_fallback.toml"
+    cfg_no_fallback.write_text(
+        "[clis.antigravity]\n"
+        'cheap_fallback_model = ""\n'
+        'default_fallback_model = ""\n'
+        'capable_fallback_model = ""\n'
+        'review_fallback_model = ""\n',
+        encoding="utf-8",
+    )
+    registry_no_fb = _make_setup_registry(
+        antigravity_catalog=(
+            "gemini-helium",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+        )
+    )
+    out_no_fb = io.StringIO()
+    rc_no_fb = run_setup(
+        config_path=cfg_no_fallback,
+        clis="antigravity",
+        skip_test=True,
+        registry=registry_no_fb,
+        input_stream=io.StringIO(""),
+        output_stream=out_no_fb,
+        error_stream=io.StringIO(),
+    )
+
+    assert rc_no_fb == 0
+    assert "Riserva" not in out_no_fb.getvalue()
+    agy_no_fb = registry_no_fb.get("antigravity")
+    assert isinstance(agy_no_fb, CatalogFakeAdapter)
+    assert agy_no_fb.list_models_calls == 0

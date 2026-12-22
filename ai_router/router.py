@@ -49,6 +49,20 @@ def _select_model(cli_cfg: CliConfig, adapter: CliAdapter, tier: ModelTier) -> s
     return adapter.supported_models[0]
 
 
+def _select_fallback_model(cli_cfg: CliConfig, adapter: CliAdapter, tier: ModelTier) -> str:
+    """Restituisce il modello di riserva usabile per la fascia richiesta o stringa vuota."""
+    tier_map: dict[ModelTier, str] = {
+        ModelTier.CHEAP: cli_cfg.cheap_fallback_model,
+        ModelTier.DEFAULT: cli_cfg.default_fallback_model,
+        ModelTier.CAPABLE: cli_cfg.capable_fallback_model,
+        ModelTier.REVIEW: cli_cfg.review_fallback_model,
+    }
+    desired = tier_map[tier].strip()
+    if not desired or (adapter.supported_models and desired not in adapter.supported_models):
+        return ""
+    return desired
+
+
 class Router:
     """Seleziona CLI, modello ed effort in base ai requisiti e alle CLI attive."""
 
@@ -126,18 +140,40 @@ class Router:
                 continue
 
             model = _select_model(cli_cfg, adapter, requirements.model_tier)
+            reserve_note: str | None = None
+            used_reserve = False
             if adapter.is_quota_exhausted(model):
-                fallback_skips.append(f"{cli_id} (quota esaurita)")
-                continue
+                reserve = _select_fallback_model(cli_cfg, adapter, requirements.model_tier)
+                if not reserve or reserve == model:
+                    fallback_skips.append(f"{cli_id} (quota esaurita)")
+                    continue
+                if adapter.is_quota_exhausted(reserve):
+                    fallback_skips.append(
+                        f"{cli_id} (quota esaurita anche per la riserva {reserve})"
+                    )
+                    continue
+                reserve_note = f"riserva={reserve} (quota {model} esaurita)"
+                model = reserve
+                used_reserve = True
 
-            effort = requirements.effort.value
+            requested_effort = requirements.effort.value
+            effort = adapter.normalize_effort(model, requested_effort)
+            effort_note = (
+                f"effort limitato: {requested_effort} -> {effort}"
+                if effort != requested_effort
+                else None
+            )
             effort_via_flag = effort in adapter.supported_efforts
-            is_fallback = bool(selected) or bool(fallback_skips) or bool(disabled_skips)
+            is_fallback = (
+                bool(selected) or bool(fallback_skips) or bool(disabled_skips) or used_reserve
+            )
             motivo = self._build_motivo(
                 requirements=requirements,
                 fallback_skips=fallback_skips,
                 disabled_skips=disabled_skips,
                 effort_via_flag=effort_via_flag,
+                reserve_note=reserve_note,
+                effort_note=effort_note,
             )
             selected.append(
                 Route(
@@ -191,6 +227,8 @@ class Router:
         fallback_skips: list[str],
         disabled_skips: list[str],
         effort_via_flag: bool,
+        reserve_note: str | None = None,
+        effort_note: str | None = None,
     ) -> str:
         parts = [
             f"categoria={requirements.task_kind.value}",
@@ -198,6 +236,10 @@ class Router:
         ]
         if requirements.matched_rules:
             parts.append(f"regole=[{'; '.join(requirements.matched_rules)}]")
+        if reserve_note:
+            parts.append(reserve_note)
+        if effort_note:
+            parts.append(effort_note)
         if not effort_via_flag:
             parts.append("effort via modello (flag CLI non supportato)")
         if disabled_skips:
