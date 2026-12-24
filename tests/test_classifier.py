@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -439,3 +441,38 @@ def test_model_classifier_truncates_very_long_prompt(app_config: AppConfig) -> N
     assert "A" * 100 in captured_stdin[0]
     assert "Z" * 100 in captured_stdin[0]
     assert "[troncato]" in captured_stdin[0]
+
+
+def test_model_classifier_temp_dir_cleanup_errors_are_ignored(
+    app_config: AppConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Su Windows un processo figlio può tenere aperta la cartella di lavoro: la
+    # pulizia deve essere un tentativo, che non fa fallire la classificazione.
+    # Il comportamento di `tempfile` con `ignore_cleanup_errors=True` è della
+    # libreria standard; qui si verifica che il classificatore lo richieda.
+    seen_kwargs: list[dict[str, Any]] = []
+
+    class SpyTemporaryDirectory(tempfile.TemporaryDirectory[str]):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            seen_kwargs.append(kwargs)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", SpyTemporaryDirectory)
+
+    def fake_runner(invocation: Invocation, **_kwargs: object) -> ProcessResult:
+        _ = invocation
+        return ProcessResult(
+            returncode=0,
+            started=True,
+            timed_out=False,
+            stdout_tail='{"kind": "code_write", "complexity": "low", "critical": false}',
+            stderr_tail="",
+        )
+
+    classifier = ModelClassifier(app_config, make_fake_registry(), runner=fake_runner)
+    req = classifier.classify(RouteContext(prompt="Aggiungi un piccolo log"))
+    assert req.task_kind is TaskKind.CODE_WRITE
+    assert len(seen_kwargs) == 1
+    assert seen_kwargs[0]["ignore_cleanup_errors"] is True
+    assert seen_kwargs[0]["prefix"] == "ai-router-cls-"

@@ -148,9 +148,15 @@ class PlanExecutionResult:
     model_updates: tuple[str, ...] = ()
 
 
-def resolve_idea_text(raw_idea: str, *, stdin_stream: TextIO | None = None) -> str:
-    """Legge l'idea da argomento o da stdin in UTF-8 quando `raw_idea == '-'`."""
-    if raw_idea == "-":
+def _read_text_argument(
+    raw: str,
+    *,
+    stdin_stream: TextIO | None,
+    read_error: str,
+    empty_error: str,
+) -> str:
+    """Restituisce il testo dell'argomento o, se è '-', quello letto da stdin in UTF-8."""
+    if raw == "-":
         stream = stdin_stream if stdin_stream is not None else sys.stdin
         raw_buffer: object = getattr(stream, "buffer", None)
         try:
@@ -160,15 +166,35 @@ def resolve_idea_text(raw_idea: str, *, stdin_stream: TextIO | None = None) -> s
                 else stream.read()
             )
         except (OSError, UnicodeDecodeError) as exc:
-            raise PlannerError(f"Impossibile leggere l'idea da stdin in UTF-8: {exc}") from exc
+            raise PlannerError(f"{read_error}: {exc}") from exc
         text = text.removeprefix("\ufeff")
     else:
-        text = raw_idea
+        text = raw
 
     cleaned = text.strip()
     if not cleaned:
-        raise PlannerError("L'idea non può essere vuota.")
+        raise PlannerError(empty_error)
     return cleaned
+
+
+def resolve_idea_text(raw_idea: str, *, stdin_stream: TextIO | None = None) -> str:
+    """Legge l'idea da argomento o da stdin in UTF-8 quando `raw_idea == '-'`."""
+    return _read_text_argument(
+        raw_idea,
+        stdin_stream=stdin_stream,
+        read_error="Impossibile leggere l'idea da stdin in UTF-8",
+        empty_error="L'idea non può essere vuota.",
+    )
+
+
+def resolve_prompt_text(raw_prompt: str, *, stdin_stream: TextIO | None = None) -> str:
+    """Legge il prompt da argomento o da stdin in UTF-8 quando `raw_prompt == '-'`."""
+    return _read_text_argument(
+        raw_prompt,
+        stdin_stream=stdin_stream,
+        read_error="Impossibile leggere il prompt da stdin in UTF-8",
+        empty_error="Il prompt non può essere vuoto.",
+    )
 
 
 def load_answers_file(path: str | Path) -> tuple[AnswerItem, ...]:

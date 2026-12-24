@@ -37,6 +37,7 @@ from ai_router.planner import (
     plan_result_to_dict,
     prepare_plan_output_path,
     resolve_idea_text,
+    resolve_prompt_text,
     run_brief,
     run_plan,
 )
@@ -58,7 +59,10 @@ def _build_parser() -> argparse.ArgumentParser:
         ("run", "Seleziona la CLI e avvia l'esecuzione del prompt."),
     ):
         sub = subparsers.add_parser(cmd_name, help=help_text)
-        sub.add_argument("prompt", help="Richiesta da classificare e instradare.")
+        sub.add_argument(
+            "prompt",
+            help="Richiesta da classificare e instradare ('-' per leggere da stdin in UTF-8).",
+        )
         sub.add_argument(
             "--files",
             type=int,
@@ -371,6 +375,7 @@ def _handle_route(
     registry: AdapterRegistry | None,
     runner: ProcessRunner | None,
 ) -> int:
+    prompt = resolve_prompt_text(args.prompt)
     config, active_registry, resolution = _prepare_runtime(args.config, registry=registry)
     classifier = build_classifier(
         config,
@@ -382,7 +387,7 @@ def _handle_route(
 
     effective_cwd = args.cwd if args.cwd is not None else config.general.default_cwd
     context = RouteContext(
-        prompt=args.prompt,
+        prompt=prompt,
         files_count=args.files,
         read_only=args.read_only,
         cwd=effective_cwd,
@@ -393,7 +398,7 @@ def _handle_route(
         log_file = resolve_log_path(config.general.log_path)
         try_log_decision(
             log_file,
-            args.prompt,
+            prompt,
             route,
             mode="route",
             max_prompt_chars=config.general.prompt_preview_chars,
@@ -406,7 +411,7 @@ def _handle_route(
         return 1
 
     invocation = adapter.build_command(
-        args.prompt,
+        prompt,
         route.model,
         route.effort,
         effective_cwd,
@@ -438,6 +443,7 @@ def _handle_run(
     registry: AdapterRegistry | None,
     runner: ProcessRunner | None,
 ) -> int:
+    prompt = resolve_prompt_text(args.prompt)
     config, active_registry, _resolution = _prepare_runtime(args.config, registry=registry)
     classifier = build_classifier(
         config,
@@ -449,7 +455,7 @@ def _handle_run(
 
     effective_cwd = args.cwd if args.cwd is not None else config.general.default_cwd
     context = RouteContext(
-        prompt=args.prompt,
+        prompt=prompt,
         files_count=args.files,
         read_only=args.read_only,
         cwd=effective_cwd,
@@ -492,7 +498,7 @@ def _handle_run(
         if not args.no_log:
             try_log_decision(
                 log_file,
-                args.prompt,
+                prompt,
                 attempt_route,
                 mode="run",
                 max_prompt_chars=config.general.prompt_preview_chars,
@@ -500,7 +506,7 @@ def _handle_run(
             )
 
         invocation = adapter.build_command(
-            args.prompt,
+            prompt,
             attempt_route.model,
             attempt_route.effort,
             effective_cwd,

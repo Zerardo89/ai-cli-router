@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -736,3 +738,82 @@ def test_models_text_shows_missing_skipped_reserve_without_claude_catalog(
     )
     assert expected_line in out.splitlines()
     assert sum(1 for line in out.splitlines() if line.startswith("  Riserva:")) == 1
+
+
+def _set_stdin_utf8(monkeypatch: pytest.MonkeyPatch, data: bytes) -> None:
+    """Simula `sys.stdin` come flusso di testo UTF-8 con `.buffer` binario."""
+    stream = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8")
+    monkeypatch.setattr(sys, "stdin", stream)
+
+
+def test_route_prompt_dash_reads_text_from_stdin(
+    temp_config_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Con '-' preso alla lettera la richiesta sarebbe in sola lettura; il verbo
+    # «Implementa» nel testo letto da stdin (con BOM e accenti) la rende una scrittura.
+    _set_stdin_utf8(monkeypatch, "﻿Implementa la funzione perché è già così\n".encode())
+    rc = cli.main(
+        ["route", "-", "--rules", "--json", "--config", str(temp_config_path)],
+        registry=make_fake_registry(),
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["read_only"] is False
+    assert payload["command"][payload["command"].index("--mode") + 1] == "write"
+
+
+@pytest.mark.parametrize("command", ["route", "run"])
+@pytest.mark.parametrize("stdin_data", [b"", b"  \r\n\t "])
+def test_prompt_dash_with_empty_stdin_fails_with_error(
+    command: str,
+    stdin_data: bytes,
+    temp_config_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _set_stdin_utf8(monkeypatch, stdin_data)
+
+    def fail_runner(invocation: Invocation, **_kwargs: object) -> ProcessResult:
+        raise AssertionError(f"nessuna CLI deve partire: {invocation.argv}")
+
+    rc = cli.main(
+        [command, "-", "--rules", "--config", str(temp_config_path)],
+        registry=make_fake_registry(),
+        runner=fail_runner,
+    )
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "Errore:" in err
+    assert "prompt" in err
+
+
+def test_run_prompt_dash_passes_stdin_text_to_chosen_cli(
+    temp_config_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    text = "Implementa il parser: gestisci \"virgolette\" e l'accento di perché"
+    _set_stdin_utf8(monkeypatch, f"{text}\n".encode())
+    received: list[Invocation] = []
+
+    def fake_runner(invocation: Invocation, **_kwargs: object) -> ProcessResult:
+        received.append(invocation)
+        return ProcessResult(
+            returncode=0,
+            started=True,
+            timed_out=False,
+            stdout_tail="",
+            stderr_tail="",
+        )
+
+    rc = cli.main(
+        ["run", "-", "--rules", "--config", str(temp_config_path)],
+        registry=make_fake_registry(),
+        runner=fake_runner,
+    )
+    assert rc == 0
+    capsys.readouterr()
+    assert [inv.stdin for inv in received] == [text]
+    assert received[0].argv[0] == "antigravity"

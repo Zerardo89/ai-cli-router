@@ -506,7 +506,9 @@ class ModelClassifier:
         )
         failures: list[str] = []
 
-        with tempfile.TemporaryDirectory(prefix="ai-router-cls-") as empty_dir:
+        with tempfile.TemporaryDirectory(
+            prefix="ai-router-cls-", ignore_cleanup_errors=True
+        ) as empty_dir:
             for provider in cls_cfg.providers:
                 cli_cfg = self._config.clis.get(provider.cli)
                 if cli_cfg is None or not cli_cfg.enabled:

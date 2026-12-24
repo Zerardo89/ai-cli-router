@@ -251,6 +251,8 @@ ai-router route "Modifica schema autenticazione" --files 5
 ai-router route "Sistema il bug del login" --rules
 ```
 
+Come per `brief` e `plan`, con `-` al posto della richiesta il testo viene letto da stdin in UTF-8 (utile per testi lunghi o con virgolette): `$OutputEncoding = [System.Text.Encoding]::UTF8; Get-Content richiesta.txt -Raw | ai-router route - --json`. L'assegnazione serve perché Windows PowerShell 5.1, di default, invia il testo in ASCII e gli accenti diventano `?`.
+
 ### Esecuzione reale
 
 ```powershell
@@ -258,6 +260,7 @@ ai-router run "Scrivi i test unitari per config.py"
 ai-router run "Spiega il modulo process.py" --rules
 ```
 
+- Anche `run` accetta `-` per leggere la richiesta da stdin in UTF-8 (utile per testi lunghi o con virgolette), come `brief` e `plan`.
 - L'output della CLI viene mostrato in streaming mentre viene prodotto.
 - `stdout` contiene solo la risposta della CLI; tentativi e passaggi di fallback vengono annunciati in una riga su `stderr`.
 - Su Windows l'avvio risolve l'eseguibile con `shutil.which`, usa `CREATE_NO_WINDOW` con pipe e termina l'intero albero (`taskkill /PID <pid> /T /F`) su timeout (uscita `124`) o Ctrl+C (uscita `130`).
@@ -272,6 +275,8 @@ I comandi `brief` e `plan` eseguono sempre un modello di fascia `capable` in **s
 ai-router brief "Voglio un'app che verifichi quanti passi faccio al giorno" --json
 
 # 2. Passa un testo lungo da stdin con '-' e un file di risposte per un secondo giro
+# ($OutputEncoding serve a Windows PowerShell 5.1, che altrimenti invia ASCII e gli accenti diventano '?')
+$OutputEncoding = [System.Text.Encoding]::UTF8
 Get-Content idea.txt -Raw | ai-router brief - --answers risposte.json --json
 
 # 3. Genera specifica e piano a passi salvandolo in Markdown (relativo a --cwd)

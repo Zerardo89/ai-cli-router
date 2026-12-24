@@ -175,6 +175,11 @@ ai-router route "Explain what this project does" --read-only
 # Run your first read-only request
 ai-router run "Explain what this project does" --read-only
 
+# Like brief and plan, route and run accept '-' to read the request from stdin in UTF-8 (handy for long text or quotes)
+# ($OutputEncoding is needed because Windows PowerShell 5.1 otherwise pipes ASCII and accented characters become '?')
+$OutputEncoding = [System.Text.Encoding]::UTF8
+Get-Content request.txt -Raw | ai-router run - --read-only
+
 # Review an idea and prepare questions before writing code
 ai-router brief "I want an app to track daily expenses"
 ```
