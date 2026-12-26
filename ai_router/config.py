@@ -101,7 +101,7 @@ class CliConfig:
     review_model: str
     effort_supported: bool = True
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
-    min_quota_fraction: float = 0.02
+    min_quota_fraction: float = 0.10
     cheap_fallback_model: str = ""
     default_fallback_model: str = ""
     capable_fallback_model: str = ""
@@ -283,7 +283,7 @@ def _parse_cli_section(cli_id: str, raw: Mapping[str, Any]) -> CliConfig:
     timeout_seconds = _expect_int(raw, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
     if timeout_seconds < 0:
         raise ConfigError(f"La CLI '{cli_id}' deve avere timeout_seconds >= 0.")
-    min_quota_fraction = _expect_float(raw, "min_quota_fraction", 0.02)
+    min_quota_fraction = _expect_float(raw, "min_quota_fraction", 0.10)
     if not 0.0 <= min_quota_fraction <= 1.0:
         raise ConfigError(
             f"La CLI '{cli_id}' deve avere min_quota_fraction compreso tra 0.0 e 1.0."

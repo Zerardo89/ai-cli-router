@@ -157,6 +157,11 @@ def test_run_fallback_on_read_only_nonzero_exit(
         "Error: model not found",
         "Error: authentication failed, please log in",
         "ERROR: status 429 quota exceeded",
+        (
+            "error: Individual quota reached. Please upgrade your subscription "
+            "to increase your limits. Resets in 2h27m58s."
+        ),
+        "Error: RESOURCE_EXHAUSTED (code 429): Individual quota reached.",
     ],
 )
 def test_run_fallback_on_write_with_safe_stderr_pattern(

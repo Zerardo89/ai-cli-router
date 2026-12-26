@@ -40,7 +40,7 @@ class AntigravityAdapter(CliAdapter):
         ),
         effort_supported: bool = True,
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
-        min_quota_fraction: float = 0.02,
+        min_quota_fraction: float = 0.10,
         max_prompt_chars: int = AGY_MAX_PROMPT_CHARS,
     ) -> None:
         efforts = ALLOWED_EFFORTS if effort_supported else ()

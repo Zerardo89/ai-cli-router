@@ -350,7 +350,7 @@ La directory corrente non viene cercata per evitare configurazioni locali non at
 - `[routing]`: priorità CLI per categoria, `review_mode`, `safe_write_fallback_patterns`.
 - `[models]`: `auto_update` (predefinito `true`), `refresh_hours` (`12`, `> 0`), `known_families`.
 - `[planning]`: `clis` (ordine di preferenza, predefinito `["antigravity", "claude-code", "codex"]`), `brief_effort` (`"medium"`), `plan_effort` (`"high"`), `max_questions` (`5`, `1..10`), `timeout_seconds` (`900`, `> 0`).
-- `[clis.<nome>]`: `enabled`, `executable`, modelli per fascia, `effort_supported`, `timeout_seconds` (predefinito `3600`, `0` = nessun limite) e `min_quota_fraction` (`0.02` per `agy`).
+- `[clis.<nome>]`: `enabled`, `executable`, modelli per fascia, `effort_supported`, `timeout_seconds` (predefinito `3600`, `0` = nessun limite) e `min_quota_fraction` (`0.10` per `agy`).
 
 ## Registro decisioni
 
