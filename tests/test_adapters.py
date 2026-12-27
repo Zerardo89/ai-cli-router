@@ -9,8 +9,11 @@ import subprocess
 import pytest
 
 from ai_router.adapters.antigravity import AntigravityAdapter
+from ai_router.adapters.base import resolve_quota_threshold
 from ai_router.adapters.claude_code import ClaudeCodeAdapter
 from ai_router.adapters.codex import CodexAdapter
+from ai_router.config import load_config
+from ai_router.registry import create_default_registry
 
 FORBIDDEN_FLAGS = {
     "--dangerously-skip-permissions",
@@ -310,3 +313,176 @@ def test_normalize_effort_caps_claude_models_on_antigravity() -> None:
     assert claude.normalize_effort("claude-sonnet-5-5", "max") == "max"
     assert codex.normalize_effort("gpt-6-luna", "xhigh") == "xhigh"
     assert codex.normalize_effort("gpt-6-luna", "max") == "max"
+
+
+_DEFAULT_ANTIGRAVITY_THRESHOLDS: dict[str, float] = {
+    "neon": 0.10,
+    "claude-opus": 0.10,
+    "*+high": 0.10,
+    "*+xhigh": 0.10,
+    "*+max": 0.10,
+}
+
+
+def _mock_agy_usage(
+    monkeypatch: pytest.MonkeyPatch,
+    buckets: dict[str, float],
+) -> None:
+    """Simula `agy usage --output-format json` con i bucket indicati."""
+    monkeypatch.setattr(shutil, "which", lambda _exe: "C:\\bin\\agy.exe")
+    payload = {
+        "command": {
+            "data": {
+                "groups": [
+                    {
+                        "buckets": [
+                            {"id": bucket_id, "remaining_fraction": fraction}
+                            for bucket_id, fraction in buckets.items()
+                        ]
+                    }
+                ]
+            }
+        }
+    }
+
+    def fake_run(
+        cmd: list[str],
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        assert cmd == ["C:\\bin\\agy.exe", "usage", "--output-format", "json"]
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=0,
+            stdout=json.dumps(payload),
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+
+def test_resolve_quota_threshold_precedence_and_min_floor() -> None:
+    thresholds = {
+        "neon+high": 0.20,
+        "neon": 0.12,
+        "*+high": 0.15,
+        "*+medium": 0.08,
+    }
+    assert resolve_quota_threshold("gemini-4-neon", "high", thresholds, 0.05) == 0.20
+    assert resolve_quota_threshold("gemini-4-neon", "HIGH", thresholds, 0.05) == 0.20
+    assert resolve_quota_threshold("gemini-4-neon", "medium", thresholds, 0.05) == 0.12
+    assert resolve_quota_threshold("gemini-4-neon", None, thresholds, 0.05) == 0.12
+    assert resolve_quota_threshold("gemini-helium", "high", thresholds, 0.05) == 0.15
+    assert resolve_quota_threshold("gemini-helium", "low", thresholds, 0.05) == 0.05
+    assert resolve_quota_threshold("gemini-helium", None, thresholds, 0.05) == 0.05
+
+    # La regola di famiglia prevale su `*+effort` anche se ha un valore inferiore.
+    assert (
+        resolve_quota_threshold(
+            "gemini-4-neon",
+            "high",
+            {"neon": 0.10, "*+high": 0.20},
+            0.05,
+        )
+        == 0.10
+    )
+
+    # Il pavimento `min_fraction` non viene mai abbassato dalle regole.
+    assert resolve_quota_threshold("gemini-4-neon", "low", {"neon": 0.03}, 0.05) == 0.05
+    assert (
+        resolve_quota_threshold(
+            "gemini-4-neon",
+            "high",
+            {"neon+high": 0.03, "neon": 0.12},
+            0.05,
+        )
+        == 0.05
+    )
+    assert resolve_quota_threshold("gemini-4-neon", "high", {"neon": 0.10}, 0.15) == 0.15
+
+    # Con modello vuoto si restituisce sempre `min_fraction`.
+    assert resolve_quota_threshold("", "high", {"*+high": 0.10}, 0.05) == 0.05
+    assert resolve_quota_threshold("   ", "high", {"*+high": 0.10}, 0.05) == 0.05
+
+
+def test_resolve_quota_threshold_future_versions_and_effort_suffix() -> None:
+    thresholds = {"neon": 0.10, "claude-opus": 0.10}
+    assert resolve_quota_threshold("gemini-5-neon", "low", thresholds, 0.05) == 0.10
+    assert resolve_quota_threshold("claude-opus-6-0", "medium", thresholds, 0.05) == 0.10
+    assert resolve_quota_threshold("gemini-4-neon-high", "low", thresholds, 0.05) == 0.10
+    assert resolve_quota_threshold("gemini-4-neon-xhigh", None, thresholds, 0.05) == 0.10
+
+
+def test_antigravity_quota_thresholds_gemini_bucket_at_8_percent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_agy_usage(
+        monkeypatch,
+        {"gemini-5h": 0.08, "gemini-weekly": 0.50, "3p-5h": 0.50},
+    )
+    source_thresholds = dict(_DEFAULT_ANTIGRAVITY_THRESHOLDS)
+    adapter = AntigravityAdapter(
+        min_quota_fraction=0.05,
+        quota_thresholds=source_thresholds,
+    )
+    # Modificare il dizionario di input non deve alterare l'adattatore.
+    source_thresholds["helium"] = 0.99
+
+    for effort in (None, "low", "medium", "high", "xhigh", "max"):
+        assert adapter.is_quota_exhausted("gemini-4-neon", effort) is True
+
+    assert adapter.is_quota_exhausted("gemini-helium", "high") is True
+    assert adapter.is_quota_exhausted("gemini-helium", "xhigh") is True
+    assert adapter.is_quota_exhausted("gemini-helium", "max") is True
+    assert adapter.is_quota_exhausted("gemini-helium", "medium") is False
+    assert adapter.is_quota_exhausted("gemini-helium", "low") is False
+    assert adapter.is_quota_exhausted("gemini-helium", None) is False
+    assert adapter.is_quota_exhausted(None) is False
+
+
+def test_antigravity_quota_thresholds_gemini_bucket_at_5_percent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_agy_usage(
+        monkeypatch,
+        {"gemini-5h": 0.05, "gemini-weekly": 0.50, "3p-5h": 0.50},
+    )
+    adapter = AntigravityAdapter(quota_thresholds=_DEFAULT_ANTIGRAVITY_THRESHOLDS)
+    assert adapter.min_quota_fraction == 0.05
+    assert adapter.is_quota_exhausted("gemini-helium", "low") is True
+    assert adapter.is_quota_exhausted("gemini-helium", "medium") is True
+    assert adapter.is_quota_exhausted("gemini-helium", None) is True
+    assert adapter.is_quota_exhausted(None) is True
+
+
+def test_antigravity_quota_thresholds_3p_bucket_at_8_percent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_agy_usage(
+        monkeypatch,
+        {"gemini-5h": 0.50, "3p-5h": 0.08, "3p-weekly": 0.50},
+    )
+    adapter = AntigravityAdapter(
+        min_quota_fraction=0.05,
+        quota_thresholds=_DEFAULT_ANTIGRAVITY_THRESHOLDS,
+    )
+    assert adapter.is_quota_exhausted("claude-opus-5-5", "low") is True
+    assert adapter.is_quota_exhausted("claude-opus-5-5", "medium") is True
+    assert adapter.is_quota_exhausted("claude-opus-5-5", None) is True
+    assert adapter.is_quota_exhausted("claude-sonnet-5-5", "medium") is False
+    assert adapter.is_quota_exhausted("claude-sonnet-5-5", "low") is False
+    assert adapter.is_quota_exhausted("claude-sonnet-5-5", "high") is True
+
+
+def test_registry_passes_quota_thresholds_to_antigravity_adapter() -> None:
+    cfg = load_config()
+    registry = create_default_registry(cfg)
+    adapter = registry.get("antigravity")
+    assert isinstance(adapter, AntigravityAdapter)
+    assert adapter.min_quota_fraction == cfg.clis["antigravity"].min_quota_fraction == 0.05
+    assert adapter.quota_thresholds == cfg.clis["antigravity"].quota_thresholds
+    assert adapter.quota_thresholds is not cfg.clis["antigravity"].quota_thresholds
+    assert adapter.quota_threshold("gemini-4-neon", "low") == 0.10
+    assert adapter.quota_threshold("gemini-helium", "high") == 0.10
+    assert adapter.quota_threshold("gemini-helium", "medium") == 0.05
+    assert ClaudeCodeAdapter().is_quota_exhausted("opus", "high") is False
+    assert CodexAdapter().is_quota_exhausted("gpt-6-luna", "high") is False

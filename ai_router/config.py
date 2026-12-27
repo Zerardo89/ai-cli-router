@@ -101,7 +101,8 @@ class CliConfig:
     review_model: str
     effort_supported: bool = True
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
-    min_quota_fraction: float = 0.10
+    min_quota_fraction: float = 0.05
+    quota_thresholds: dict[str, float] = field(default_factory=dict)
     cheap_fallback_model: str = ""
     default_fallback_model: str = ""
     capable_fallback_model: str = ""
@@ -266,6 +267,73 @@ def _parse_providers(raw: object) -> tuple[ClassifierProviderConfig, ...]:
     return tuple(providers)
 
 
+_QUOTA_THRESHOLD_EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+_QUOTA_FAMILY_RE = re.compile(r"^[a-z0-9-]+$")
+
+
+def _parse_quota_thresholds(cli_id: str, raw: object) -> dict[str, float]:
+    """Valida e normalizza la tabella opzionale `quota_thresholds` di una CLI."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(
+            f"La CLI '{cli_id}' deve definire 'quota_thresholds' come tabella TOML."
+        )
+    thresholds: dict[str, float] = {}
+    allowed_efforts_txt = ", ".join(_QUOTA_THRESHOLD_EFFORTS)
+    for raw_key, raw_value in raw.items():
+        if not isinstance(raw_key, str):
+            raise ConfigError(
+                f"Chiave non valida ({raw_key!r}) in 'quota_thresholds' per la CLI '{cli_id}'."
+            )
+        key = "".join(raw_key.lower().split())
+        if not key:
+            raise ConfigError(
+                f"Chiave vuota in 'quota_thresholds' per la CLI '{cli_id}'."
+            )
+        if "+" in key:
+            parts = key.split("+")
+            if len(parts) != 2:
+                raise ConfigError(
+                    f"Chiave malformata '{raw_key}' in 'quota_thresholds' per la CLI '{cli_id}'."
+                )
+            family, effort = parts
+            if not family or (family != "*" and not _QUOTA_FAMILY_RE.fullmatch(family)):
+                raise ConfigError(
+                    f"Famiglia non valida nella chiave '{raw_key}' in 'quota_thresholds' "
+                    f"per la CLI '{cli_id}'."
+                )
+            if effort not in _QUOTA_THRESHOLD_EFFORTS:
+                raise ConfigError(
+                    f"Effort sconosciuto '{effort}' nella chiave '{raw_key}' in "
+                    f"'quota_thresholds' per la CLI '{cli_id}'. "
+                    f"Valori ammessi: {allowed_efforts_txt}."
+                )
+        else:
+            if key == "*":
+                raise ConfigError(
+                    f"La chiave '*' senza effort non è ammessa in 'quota_thresholds' "
+                    f"per la CLI '{cli_id}'."
+                )
+            if not _QUOTA_FAMILY_RE.fullmatch(key):
+                raise ConfigError(
+                    f"Chiave malformata '{raw_key}' in 'quota_thresholds' per la CLI '{cli_id}'."
+                )
+        if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
+            raise ConfigError(
+                f"Il valore per la chiave '{raw_key}' in 'quota_thresholds' "
+                f"per la CLI '{cli_id}' deve essere un numero."
+            )
+        value = float(raw_value)
+        if not 0.0 <= value <= 1.0:
+            raise ConfigError(
+                f"Il valore per la chiave '{raw_key}' in 'quota_thresholds' "
+                f"per la CLI '{cli_id}' deve essere compreso tra 0.0 e 1.0."
+            )
+        thresholds[key] = value
+    return thresholds
+
+
 def _parse_cli_section(cli_id: str, raw: Mapping[str, Any]) -> CliConfig:
     default_model = _expect_str(raw, "default_model", "")
     if not default_model:
@@ -283,11 +351,12 @@ def _parse_cli_section(cli_id: str, raw: Mapping[str, Any]) -> CliConfig:
     timeout_seconds = _expect_int(raw, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
     if timeout_seconds < 0:
         raise ConfigError(f"La CLI '{cli_id}' deve avere timeout_seconds >= 0.")
-    min_quota_fraction = _expect_float(raw, "min_quota_fraction", 0.10)
+    min_quota_fraction = _expect_float(raw, "min_quota_fraction", 0.05)
     if not 0.0 <= min_quota_fraction <= 1.0:
         raise ConfigError(
             f"La CLI '{cli_id}' deve avere min_quota_fraction compreso tra 0.0 e 1.0."
         )
+    quota_thresholds = _parse_quota_thresholds(cli_id, raw.get("quota_thresholds"))
     return CliConfig(
         id=cli_id,
         enabled=enabled,
@@ -299,6 +368,7 @@ def _parse_cli_section(cli_id: str, raw: Mapping[str, Any]) -> CliConfig:
         effort_supported=effort_supported,
         timeout_seconds=timeout_seconds,
         min_quota_fraction=min_quota_fraction,
+        quota_thresholds=quota_thresholds,
         cheap_fallback_model=cheap_fallback_model,
         default_fallback_model=default_fallback_model,
         capable_fallback_model=capable_fallback_model,

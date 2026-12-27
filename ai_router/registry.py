@@ -52,6 +52,7 @@ def _build_antigravity(cfg: CliConfig) -> CliAdapter:
         effort_supported=cfg.effort_supported,
         timeout_seconds=cfg.timeout_seconds,
         min_quota_fraction=cfg.min_quota_fraction,
+        quota_thresholds=cfg.quota_thresholds,
     )
 
 

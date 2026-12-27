@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from ai_router.adapters.base import resolve_quota_threshold
 from ai_router.classifier import (
     EffortLevel,
     ModelTier,
@@ -79,7 +81,8 @@ def test_quota_exhausted_receives_selected_model(app_config: AppConfig) -> None:
     seen_models: list[str | None] = []
 
     class ModelAwareAdapter(FakeAdapter):
-        def is_quota_exhausted(self, model: str | None = None) -> bool:
+        def is_quota_exhausted(self, model: str | None = None, effort: str | None = None) -> bool:
+            _ = effort
             seen_models.append(model)
             return model == "gemini-helium"
 
@@ -343,3 +346,152 @@ def test_available_primary_quota_keeps_identical_route(app_config: AppConfig) ->
     assert critical_route.fallback_used is False
     assert "riserva=" not in critical_route.motivo
     assert "effort limitato:" not in critical_route.motivo
+
+
+class _ThresholdFakeAdapter(_AntigravityEffortFakeAdapter):
+    """Adattatore finto con quote per bucket (`gemini`, `3p`) e soglie per modello ed effort."""
+
+    def __init__(
+        self,
+        cli_id: str,
+        *,
+        quotas: Mapping[str, float],
+        thresholds: Mapping[str, float],
+        min_fraction: float,
+        supported_models: tuple[str, ...],
+    ) -> None:
+        super().__init__(cli_id, supported_models=supported_models)
+        self._quotas = dict(quotas)
+        self._thresholds = dict(thresholds)
+        self._min_fraction = min_fraction
+        self.quota_calls: list[tuple[str | None, str | None]] = []
+
+    def quota_threshold(self, model: str, effort: str | None = None) -> float:
+        return resolve_quota_threshold(model, effort, self._thresholds, self._min_fraction)
+
+    def is_quota_exhausted(self, model: str | None = None, effort: str | None = None) -> bool:
+        self.quota_calls.append((model, effort))
+        if model is None:
+            return any(fraction <= self._min_fraction for fraction in self._quotas.values())
+        bucket = "gemini" if model.startswith("gemini") else "3p"
+        return self._quotas[bucket] <= self.quota_threshold(model, effort)
+
+
+def _threshold_router(
+    app_config: AppConfig,
+    *,
+    gemini: float,
+    third_party: float,
+) -> tuple[Router, _ThresholdFakeAdapter]:
+    """Router con Antigravity finta che usa le soglie predefinite del pacchetto."""
+    cli_cfg = app_config.clis["antigravity"]
+    adapter = _ThresholdFakeAdapter(
+        "antigravity",
+        quotas={"gemini": gemini, "3p": third_party},
+        thresholds=cli_cfg.quota_thresholds,
+        min_fraction=cli_cfg.min_quota_fraction,
+        supported_models=_ANTIGRAVITY_MODELS_WITH_RESERVE,
+    )
+    registry = make_fake_registry()
+    registry.register(adapter)
+    return Router(app_config, registry), adapter
+
+
+def _threshold_requirements(
+    tier: ModelTier,
+    effort: EffortLevel,
+    task_kind: TaskKind = TaskKind.CRITICAL,
+) -> TaskRequirements:
+    return TaskRequirements(
+        task_kind=task_kind,
+        model_tier=tier,
+        effort=effort,
+        read_only=False,
+        matched_rules=("soglie",),
+    )
+
+
+@pytest.mark.parametrize("effort", [EffortLevel.LOW, EffortLevel.MEDIUM])
+def test_simple_task_stays_on_antigravity_when_quota_is_between_thresholds(
+    app_config: AppConfig,
+    effort: EffortLevel,
+) -> None:
+    router, adapter = _threshold_router(app_config, gemini=0.08, third_party=0.5)
+
+    route = router.select_for_requirements(
+        _threshold_requirements(ModelTier.DEFAULT, effort, TaskKind.CODE_WRITE)
+    )
+    assert route.cli == "antigravity"
+    assert route.model == "gemini-helium"
+    assert route.effort == effort.value
+    assert route.fallback_used is False
+    assert "riserva=" not in route.motivo
+    assert adapter.quota_calls == [("gemini-helium", effort.value)]
+
+
+def test_hard_task_moves_to_reserve_with_same_tier_and_effort(app_config: AppConfig) -> None:
+    router, adapter = _threshold_router(app_config, gemini=0.08, third_party=0.5)
+
+    route = router.select_for_requirements(
+        _threshold_requirements(ModelTier.CAPABLE, EffortLevel.HIGH)
+    )
+    assert route.cli == "antigravity"
+    assert route.model == "claude-opus-5-5"
+    assert route.effort == "high"
+    assert route.fallback_used is True
+    assert (
+        "riserva=claude-opus-5-5 (quota gemini-4-neon sotto la soglia 10% per effort high)"
+        in route.motivo
+    )
+    assert adapter.quota_calls == [("gemini-4-neon", "high"), ("claude-opus-5-5", "high")]
+
+
+def test_hard_task_moves_to_next_cli_when_reserve_is_also_below_threshold(
+    app_config: AppConfig,
+) -> None:
+    router, adapter = _threshold_router(app_config, gemini=0.08, third_party=0.08)
+
+    routes = router.select_routes_for_requirements(
+        _threshold_requirements(ModelTier.CAPABLE, EffortLevel.HIGH)
+    )
+    assert routes[0].cli == "claude-code"
+    assert routes[0].model == "opus"
+    assert routes[0].effort == "high"
+    assert routes[0].fallback_used is True
+    assert (
+        "antigravity (quota sotto la soglia 10% per gemini-4-neon/high, "
+        "anche per la riserva claude-opus-5-5 (soglia 10%))"
+    ) in routes[0].motivo
+    assert adapter.quota_calls == [("gemini-4-neon", "high"), ("claude-opus-5-5", "high")]
+
+
+def test_simple_task_moves_to_sonnet_reserve_when_quota_is_below_low_threshold(
+    app_config: AppConfig,
+) -> None:
+    router, adapter = _threshold_router(app_config, gemini=0.04, third_party=0.5)
+
+    route = router.select_for_requirements(
+        _threshold_requirements(ModelTier.DEFAULT, EffortLevel.MEDIUM, TaskKind.CODE_WRITE)
+    )
+    assert route.cli == "antigravity"
+    assert route.model == "claude-sonnet-5-5"
+    assert route.effort == "medium"
+    assert route.fallback_used is True
+    assert (
+        "riserva=claude-sonnet-5-5 (quota gemini-helium sotto la soglia 5% per effort medium)"
+        in route.motivo
+    )
+    assert adapter.quota_calls == [("gemini-helium", "medium"), ("claude-sonnet-5-5", "medium")]
+
+
+def test_quota_check_receives_effort_normalized_for_each_model(app_config: AppConfig) -> None:
+    router, adapter = _threshold_router(app_config, gemini=0.08, third_party=0.5)
+
+    route = router.select_for_requirements(
+        _threshold_requirements(ModelTier.CAPABLE, EffortLevel.XHIGH)
+    )
+    assert route.model == "claude-opus-5-5"
+    assert route.effort == "high"
+    assert "effort limitato: xhigh -> high" in route.motivo
+    # Il primario riceve l'effort del compito, la riserva quello normalizzato per claude-*.
+    assert adapter.quota_calls == [("gemini-4-neon", "xhigh"), ("claude-opus-5-5", "high")]

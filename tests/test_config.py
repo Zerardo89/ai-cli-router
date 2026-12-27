@@ -270,3 +270,73 @@ def test_set_cli_model_fallback_preserves_rest_of_file(tmp_path: Path) -> None:
     )
     assert cfg_file.read_text(encoding="utf-8") == expected
     assert load_config(cfg_file).clis["antigravity"].cheap_fallback_model == "x"
+
+
+def test_default_quota_thresholds_only_on_antigravity() -> None:
+    cfg = load_config()
+    ag = cfg.clis["antigravity"]
+    assert ag.min_quota_fraction == 0.05
+    assert ag.quota_thresholds == {
+        "neon": 0.10,
+        "claude-opus": 0.10,
+        "*+high": 0.10,
+        "*+xhigh": 0.10,
+        "*+max": 0.10,
+    }
+    assert cfg.clis["claude-code"].quota_thresholds == {}
+    assert cfg.clis["codex"].quota_thresholds == {}
+
+
+def test_user_quota_thresholds_merge_with_defaults(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "user_thresholds.toml"
+    cfg_file.write_text(
+        '[clis.antigravity.quota_thresholds]\n"neon+high" = 0.15\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_file)
+    assert cfg.clis["antigravity"].quota_thresholds == {
+        "neon": 0.10,
+        "claude-opus": 0.10,
+        "*+high": 0.10,
+        "*+xhigh": 0.10,
+        "*+max": 0.10,
+        "neon+high": 0.15,
+    }
+
+
+def test_quota_thresholds_keys_normalized_lowercase_and_no_spaces(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "norm_thresholds.toml"
+    cfg_file.write_text(
+        "[clis.antigravity.quota_thresholds]\n"
+        '" NEON + High " = 0.20\n'
+        '"Claude-Opus" = 0.12\n'
+        '"* + MAX" = 0.18\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_file)
+    thresholds = cfg.clis["antigravity"].quota_thresholds
+    assert thresholds["neon+high"] == 0.20
+    assert thresholds["claude-opus"] == 0.12
+    assert thresholds["*+max"] == 0.18
+    assert thresholds["neon"] == 0.10
+    assert thresholds["*+high"] == 0.10
+    assert thresholds["*+xhigh"] == 0.10
+
+
+@pytest.mark.parametrize(
+    "toml_fragment",
+    [
+        '[clis.antigravity.quota_thresholds]\nneon = 1.5\n',
+        '[clis.antigravity.quota_thresholds]\nneon = "0.10"\n',
+        "[clis.antigravity.quota_thresholds]\nneon = true\n",
+        '[clis.antigravity.quota_thresholds]\n"neon+turbo" = 0.10\n',
+        '[clis.antigravity.quota_thresholds]\n"*" = 0.10\n',
+        '[clis.antigravity.quota_thresholds]\n"" = 0.10\n',
+        '[clis.antigravity]\nquota_thresholds = "non-tabella"\n',
+    ],
+)
+def test_invalid_quota_thresholds_raise(tmp_path: Path, toml_fragment: str) -> None:
+    cfg_file = tmp_path / "bad_thresholds.toml"
+    cfg_file.write_text(toml_fragment, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(cfg_file)

@@ -57,6 +57,7 @@ richiesta -> analisi -> scelta -> esecuzione -> risposta
 
    - Quando la quota Gemini di Antigravity è esaurita, il router usa i modelli Claude inclusi nell'abbonamento Antigravity (quota separata "Claude and GPT models"), prima di passare a Claude Code.
    - Se è finita anche quella, passa alla CLI successiva.
+   - La qualità non cambia mai: fascia di modello ed effort restano quelli decisi dalle regole; la quota di Antigravity decide solo chi esegue il compito. Con quota sopra il 10% Antigravity fa tutto. Dal 10% al 5% accetta solo i compiti semplici (modelli economici come `gemini-helium` con effort `low` o `medium`); quelli che richiedono un modello performante (`neon`, `claude-opus`) o effort `high`, `xhigh` e `max` passano alla riserva Claude di Antigravity o alla CLI successiva, con la stessa fascia ed effort. Al 5% o meno la quota è esaurita per tutti i compiti. Vale per entrambi i gruppi di quota di Antigravity (Gemini e riserva Claude/GPT). Claude Code e Codex non mostrano la quota in locale, quindi per loro le soglie non si applicano. Il motivo della scelta indica la soglia (es. "quota sotto la soglia 10% per gemini-4-neon/high"); le soglie si configurano come spiegato in «Configurazione».
    - I modelli di riserva assenti da `agy models` vengono saltati; `xhigh` e `max` diventano `high` sui modelli Claude.
    - Per disattivare una fascia: `cheap_fallback_model = ""` (o la chiave della fascia) in `[clis.antigravity]` di `~/.ai-router/config.toml`.
 
@@ -350,7 +351,18 @@ La directory corrente non viene cercata per evitare configurazioni locali non at
 - `[routing]`: priorità CLI per categoria, `review_mode`, `safe_write_fallback_patterns`.
 - `[models]`: `auto_update` (predefinito `true`), `refresh_hours` (`12`, `> 0`), `known_families`.
 - `[planning]`: `clis` (ordine di preferenza, predefinito `["antigravity", "claude-code", "codex"]`), `brief_effort` (`"medium"`), `plan_effort` (`"high"`), `max_questions` (`5`, `1..10`), `timeout_seconds` (`900`, `> 0`).
-- `[clis.<nome>]`: `enabled`, `executable`, modelli per fascia, `effort_supported`, `timeout_seconds` (predefinito `3600`, `0` = nessun limite) e `min_quota_fraction` (`0.10` per `agy`).
+- `[clis.<nome>]`: `enabled`, `executable`, modelli per fascia, `effort_supported`, `timeout_seconds` (predefinito `3600`, `0` = nessun limite) e `min_quota_fraction` (`0.05` per `agy`).
+- `[clis.antigravity.quota_thresholds]`: soglie di quota per tipo di compito, solo per Antigravity.
+  - Chiavi: `<famiglia>` (es. `neon`), `<famiglia>+<effort>` (es. `neon+high`) e `*+<effort>` (es. `"*+high"`).
+  - Precedenza: famiglia+effort > famiglia > `*+effort` > `min_quota_fraction`. La soglia non scende mai sotto `min_quota_fraction`.
+  - La famiglia è il nome del modello senza versione (`neon`, `helium`, `claude-opus`, `claude-sonnet`): una regola per `neon` vale anche per le versioni future.
+  - Valori predefiniti: `neon = 0.10`, `claude-opus = 0.10`, `"*+high"`, `"*+xhigh"` e `"*+max"` = `0.10`, `min_quota_fraction = 0.05`.
+  - Esempio per alzare la soglia dei compiti Neon con effort alto al 15%:
+
+    ```toml
+    [clis.antigravity.quota_thresholds]
+    "neon+high" = 0.15
+    ```
 
 ## Registro decisioni
 

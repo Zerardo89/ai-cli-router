@@ -6,9 +6,9 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-from ai_router.adapters.base import ALLOWED_EFFORTS, CliAdapter
+from ai_router.adapters.base import ALLOWED_EFFORTS, CliAdapter, resolve_quota_threshold
 from ai_router.model_ids import parse_model_catalog
 from ai_router.process import (
     DEFAULT_TIMEOUT_SECONDS,
@@ -40,11 +40,15 @@ class AntigravityAdapter(CliAdapter):
         ),
         effort_supported: bool = True,
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
-        min_quota_fraction: float = 0.10,
+        min_quota_fraction: float = 0.05,
+        quota_thresholds: Mapping[str, float] | None = None,
         max_prompt_chars: int = AGY_MAX_PROMPT_CHARS,
     ) -> None:
         efforts = ALLOWED_EFFORTS if effort_supported else ()
         self.min_quota_fraction = min_quota_fraction
+        self.quota_thresholds: dict[str, float] = (
+            dict(quota_thresholds) if quota_thresholds is not None else {}
+        )
         self.max_prompt_chars = max_prompt_chars
         self._quota_loaded = False
         self._quota_buckets: dict[str, float] | None = None
@@ -170,8 +174,21 @@ class AntigravityAdapter(CliAdapter):
         self._quota_buckets = _extract_quota_buckets(payload)
         return self._quota_buckets
 
-    def is_quota_exhausted(self, model: str | None = None) -> bool:
-        """Restituisce True se almeno un bucket rilevante per il modello è esaurito."""
+    def quota_threshold(self, model: str, effort: str | None = None) -> float:
+        """Restituisce la soglia di quota effettiva per la coppia `(model, effort)`."""
+        return resolve_quota_threshold(
+            model,
+            effort,
+            self.quota_thresholds,
+            self.min_quota_fraction,
+        )
+
+    def is_quota_exhausted(
+        self,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> bool:
+        """Restituisce True se almeno un bucket rilevante per modello ed effort è esaurito."""
         buckets = self._load_quota_buckets()
         if not buckets:
             return False
@@ -183,7 +200,8 @@ class AntigravityAdapter(CliAdapter):
         relevant = [frac for bucket_id, frac in buckets.items() if bucket_id.startswith(prefix)]
         if not relevant:
             return False
-        return any(fraction <= self.min_quota_fraction for fraction in relevant)
+        threshold = self.quota_threshold(model, effort)
+        return any(fraction <= threshold for fraction in relevant)
 
     def get_quota_status(self) -> str:
         """Formatta lo stato dei bucket letti da agy usage."""

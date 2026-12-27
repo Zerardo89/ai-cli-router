@@ -5,8 +5,9 @@ from __future__ import annotations
 import subprocess
 import sys
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
+from ai_router.model_ids import parse_model_id, strip_effort_suffix
 from ai_router.process import (
     DEFAULT_TIMEOUT_SECONDS,
     WINDOWS_CREATE_NO_WINDOW,
@@ -15,6 +16,35 @@ from ai_router.process import (
 )
 
 ALLOWED_EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+
+
+def resolve_quota_threshold(
+    model: str,
+    effort: str | None,
+    thresholds: Mapping[str, float],
+    min_fraction: float,
+) -> float:
+    """Risolve la soglia di quota effettiva per la coppia `(model, effort)`.
+
+    Precedenza: `famiglia+effort` > `famiglia` > `*+effort` > `min_fraction`.
+    La soglia restituita non scende mai sotto `min_fraction`.
+    """
+    family = parse_model_id(strip_effort_suffix(model.lower()))[0]
+    if not family:
+        return min_fraction
+
+    normalized_effort = effort.strip().lower() if effort is not None else ""
+    candidates: list[str] = []
+    if normalized_effort:
+        candidates.append(f"{family}+{normalized_effort}")
+    candidates.append(family)
+    if normalized_effort:
+        candidates.append(f"*+{normalized_effort}")
+
+    for key in candidates:
+        if key in thresholds:
+            return max(thresholds[key], min_fraction)
+    return min_fraction
 
 
 class CliAdapter(ABC):
@@ -49,10 +79,19 @@ class CliAdapter(ABC):
         _ = prompt
         return None
 
-    def is_quota_exhausted(self, model: str | None = None) -> bool:
-        """Indica se la CLI risulta esaurita per il modello indicato."""
-        _ = model
+    def is_quota_exhausted(
+        self,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> bool:
+        """Indica se la CLI risulta esaurita per il modello e l'effort indicati."""
+        _ = (model, effort)
         return False
+
+    def quota_threshold(self, model: str, effort: str | None = None) -> float | None:
+        """Restituisce la soglia di quota usata per `(model, effort)` o None se non nota."""
+        _ = (model, effort)
+        return None
 
     def normalize_effort(self, model: str, effort: str) -> str:
         """Restituisce l'effort effettivo supportato dal modello indicato."""

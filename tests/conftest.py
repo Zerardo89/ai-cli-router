@@ -50,7 +50,8 @@ class FakeAdapter(CliAdapter):
             return f"prompt oltre il limite ({len(prompt)} > {self._max_prompt_chars})"
         return None
 
-    def is_quota_exhausted(self, model: str | None = None) -> bool:
+    def is_quota_exhausted(self, model: str | None = None, effort: str | None = None) -> bool:
+        _ = effort
         return self._quota_exhausted or (model is not None and model in self._exhausted_models)
 
     def get_version(self) -> str | None:

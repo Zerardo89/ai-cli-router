@@ -63,6 +63,14 @@ def _select_fallback_model(cli_cfg: CliConfig, adapter: CliAdapter, tier: ModelT
     return desired
 
 
+def _threshold_percent(adapter: CliAdapter, model: str, effort: str) -> int | None:
+    """Soglia di quota per `(model, effort)` in percentuale intera o None se non nota."""
+    threshold = adapter.quota_threshold(model, effort)
+    if threshold is None:
+        return None
+    return round(threshold * 100)
+
+
 class Router:
     """Seleziona CLI, modello ed effort in base ai requisiti e alle CLI attive."""
 
@@ -139,24 +147,49 @@ class Router:
                 fallback_skips.append(f"{cli_id} ({cannot_reason})")
                 continue
 
+            # Modello ed effort del compito non cambiano mai per quota: la quota decide
+            # solo chi lo esegue (modello primario, riserva della stessa fascia o CLI successiva).
+            requested_effort = requirements.effort.value
             model = _select_model(cli_cfg, adapter, requirements.model_tier)
             reserve_note: str | None = None
             used_reserve = False
-            if adapter.is_quota_exhausted(model):
+            model_effort = adapter.normalize_effort(model, requested_effort)
+            if adapter.is_quota_exhausted(model, effort=model_effort):
+                model_percent = _threshold_percent(adapter, model, model_effort)
                 reserve = _select_fallback_model(cli_cfg, adapter, requirements.model_tier)
                 if not reserve or reserve == model:
-                    fallback_skips.append(f"{cli_id} (quota esaurita)")
+                    if model_percent is None:
+                        fallback_skips.append(f"{cli_id} (quota esaurita)")
+                    else:
+                        fallback_skips.append(
+                            f"{cli_id} (quota sotto la soglia {model_percent}% "
+                            f"per {model}/{model_effort})"
+                        )
                     continue
-                if adapter.is_quota_exhausted(reserve):
-                    fallback_skips.append(
-                        f"{cli_id} (quota esaurita anche per la riserva {reserve})"
+                reserve_effort = adapter.normalize_effort(reserve, requested_effort)
+                if adapter.is_quota_exhausted(reserve, effort=reserve_effort):
+                    reserve_percent = _threshold_percent(adapter, reserve, reserve_effort)
+                    if model_percent is None or reserve_percent is None:
+                        fallback_skips.append(
+                            f"{cli_id} (quota esaurita anche per la riserva {reserve})"
+                        )
+                    else:
+                        fallback_skips.append(
+                            f"{cli_id} (quota sotto la soglia {model_percent}% "
+                            f"per {model}/{model_effort}, anche per la riserva {reserve} "
+                            f"(soglia {reserve_percent}%))"
+                        )
+                    continue
+                if model_percent is None:
+                    reserve_note = f"riserva={reserve} (quota {model} esaurita)"
+                else:
+                    reserve_note = (
+                        f"riserva={reserve} (quota {model} sotto la soglia "
+                        f"{model_percent}% per effort {model_effort})"
                     )
-                    continue
-                reserve_note = f"riserva={reserve} (quota {model} esaurita)"
                 model = reserve
                 used_reserve = True
 
-            requested_effort = requirements.effort.value
             effort = adapter.normalize_effort(model, requested_effort)
             effort_note = (
                 f"effort limitato: {requested_effort} -> {effort}"

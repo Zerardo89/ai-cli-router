@@ -89,8 +89,8 @@ class SetupFakeAdapter(CatalogFakeAdapter):
         if executable is not None:
             self.executable = executable
 
-    def is_quota_exhausted(self, model: str | None = None) -> bool:
-        _ = model
+    def is_quota_exhausted(self, model: str | None = None, effort: str | None = None) -> bool:
+        _ = (model, effort)
         raise AssertionError("setup non deve mai leggere la quota")
 
     def get_quota_status(self) -> str:
